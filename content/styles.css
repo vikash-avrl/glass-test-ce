@@ -1,0 +1,491 @@
+/* AVRL-Glass Iframe Styles */
+
+#avrl-glass-iframe-container {
+  /* Position and Layout */
+  position: fixed;
+  top: 0;
+  right: 0;
+
+  height: 100vh;
+ 
+  /* Maximum z-index */
+
+  /* Visual Styling */
+  background: white;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.15);
+
+  /* Transitions */
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+    background 0.3s ease,
+    backdrop-filter 0.3s ease;
+
+  /* Font - use system fonts */
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+
+  /* CSS Isolation - Reset all inherited properties */
+  all: initial;
+
+  /* Re-apply necessary properties after 'all: initial' */
+  position: fixed !important;
+  top: 0 !important;
+  right: 0 !important;
+  height: 100vh !important;
+  z-index: 2147483641 !important;
+  background: white !important;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.15) !important;
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+    background 0.3s ease,
+    backdrop-filter 0.3s ease !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif !important;
+
+  /* Ensure no host page styles leak in */
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  outline: none !important;
+  text-align: left !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  word-spacing: normal !important;
+  line-height: normal !important;
+  direction: ltr !important;
+  unicode-bidi: normal !important;
+}
+
+#avrl-glass-iframe-container {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+
+  width: clamp(320px, 30vw, 520px);
+}
+
+#avrl-glass-iframe-container.avrl-glass-hidden {
+  transform: translateX(100%);
+  pointer-events: none;
+}
+
+#avrl-glass-iframe-container.avrl-glass-visible {
+  transform: translateX(0);
+  pointer-events: all;
+}
+
+/* Glass Mode - Frosted glass effect */
+#avrl-glass-iframe-container.avrl-glass-mode {
+  background: transparent !important;
+  /* Fully transparent */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: -4px 0 30px rgba(0, 0, 0, 0.3);
+  transition: none !important;
+}
+
+#avrl-glass-iframe-container.avrl-glass-mode #avrl-glass-iframe {
+  opacity: 1;
+  transition: opacity 0.3s ease;
+  background: transparent !important;
+}
+
+#avrl-glass-iframe {
+  /* Ensure iframe isolation */
+  all: initial;
+
+  /* Re-apply necessary properties */
+  width: 100% !important;
+  height: 100% !important;
+  border: none !important;
+  display: block !important;
+  transition: opacity 0.3s ease !important;
+
+  /* Reset inherited properties */
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  outline: none !important;
+}
+
+#avrl-glass-close-btn {
+  position: absolute;
+  top: 15px;
+  right: 15px;
+  width: 36px;
+  height: 36px;
+  border: none;
+  background: rgba(0, 0, 0, 0.05);
+  color: #333;
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 50%;
+  z-index: 10;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 300;
+  padding: 0;
+}
+
+#avrl-glass-close-btn:hover {
+  background: rgba(0, 0, 0, 0.1);
+  transform: rotate(90deg);
+}
+
+#avrl-glass-close-btn:active {
+  transform: rotate(90deg) scale(0.95);
+}
+
+/* Responsive design */
+@media (max-width: 768px) {
+  #avrl-glass-iframe-container {
+    width: 100%;
+  }
+}
+
+/* Scrollbar styles - ONLY apply to extension iframe container and its descendants */
+#avrl-glass-iframe-container ::-webkit-scrollbar,
+#avrl-glass-iframe ::-webkit-scrollbar {
+  width: 6px;
+  /* Very thin vertical scrollbar */
+  height: 6px;
+  /* Very thin horizontal scrollbar */
+}
+
+#avrl-glass-iframe-container ::-webkit-scrollbar-track,
+#avrl-glass-iframe ::-webkit-scrollbar-track {
+  background: transparent;
+  /* No background */
+}
+
+#avrl-glass-iframe-container ::-webkit-scrollbar-thumb,
+#avrl-glass-iframe ::-webkit-scrollbar-thumb {
+  background-color: rgba(150, 150, 150, 0.4);
+  /* subtle grey handle */
+  border-radius: 3px;
+}
+
+#avrl-glass-iframe-container ::-webkit-scrollbar-thumb:hover,
+#avrl-glass-iframe ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(150, 150, 150, 0.6);
+}
+
+/* Firefox - ONLY apply to extension elements */
+#avrl-glass-iframe-container,
+#avrl-glass-iframe-container * {
+  scrollbar-width: thin;
+  /* Thin scrollbar */
+  scrollbar-color: rgba(150, 150, 150, 0.4) transparent;
+}
+
+.num {
+  font-family: monospace;
+}
+
+strong {
+  font-family: monospace;
+}
+
+a,
+button {
+  user-select: auto !important;
+}
+
+#glass-rate-value:hover {
+  background: rgba(4, 93, 105, 0.1);
+  color: #03363d;
+  transform: scale(1.02);
+}
+
+
+#glass-rate-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: #263238;
+  font-family: 'Consolas', monospace;
+  cursor: pointer;
+}
+
+
+.dat-info strong {
+
+  color: #263238;
+  font-weight: 700;
+  font-family: monospace;
+}
+
+.dat-info {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  padding: 15px;
+  font-size: 17px;
+  background: #fff;
+  border-radius: 6px;
+  font-family: 'Consolas', 'Menlo', monospace;
+
+  color: #555;
+}
+
+/* Main row container */
+.dat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  /* reduced horizontal gap */
+  padding: 6px 0;
+  /* reduced vertical gap */
+}
+
+/* Divider between sections */
+.timeframe-row {
+  border-top: 1px solid #eee;
+  padding-top: 6px;
+  /* reduced spacing */
+  margin-top: 6px;
+}
+
+/* Each label + value pair */
+.dat-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  /* tighter label-value gap */
+  white-space: nowrap;
+}
+
+/* Label */
+.dat-item .label {
+  font-size: 11px;
+  /* slightly larger than before */
+  font-weight: 500;
+  color: #666;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+/* Value */
+.dat-item .value {
+  font-size: 13px;
+  /* reduced from 15px */
+  font-weight: 600;
+  color: #111;
+  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+}
+
+/* Slight emphasis for top row only */
+.main-row .value {
+  font-size: 13px;
+}
+
+/* Responsive handling */
+@media (max-width: 900px) {
+  .dat-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .dat-item {
+    min-width: 45%;
+  }
+}
+
+/* ===============================
+   Info Icon (SVG)
+================================ */
+.rate-info-icon {
+  width: 14px;
+  height: 14px;
+  fill: #03363d;
+  cursor: pointer;
+  margin-left: 6px;
+  vertical-align: middle;
+  display: inline-block;
+}
+
+.rate-info-icon:hover {
+  fill: #05515b;
+}
+
+/* ===============================
+   Modal Overlay (TRUE CENTER)
+================================ */
+.rate-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: none;
+  z-index: 2147483647;
+  cursor: pointer;
+  height: 0px;
+  width: 0px;
+
+}
+
+/* ===============================
+   Modal Container (FORCED CENTER)
+================================ */
+/* ===============================
+   Modal Container
+================================ */
+.rate-modal {
+  position: fixed;
+  top: 66%;
+  /* ✅ 66% from top */
+  left: 50%;
+  transform: translate(-50%, -66%);
+
+  width: 520px;
+  max-width: calc(100vw - 40px);
+
+  height: 420px;
+  /* ✅ fixed height */
+  background: #ffffff;
+  border-radius: 8px;
+
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+
+  display: flex;
+  flex-direction: column;
+}
+
+/* ===============================
+   Modal Body (Scrollable Area)
+================================ */
+.rate-modal-body {
+  flex: 1;
+  /* ✅ fills remaining height */
+  padding: 12px 14px;
+  overflow-y: auto;
+  /* ✅ scroll here */
+
+  font-size: 12px;
+  color: #222;
+}
+
+
+/* ===============================
+   Modal Header
+================================ */
+.rate-modal-header {
+  background: linear-gradient(#0b5f6d, #063c45);
+  color: #fff;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 8px 8px 0 0;
+}
+
+/* ===============================
+   Modal Body
+================================ */
+
+
+/* ===============================
+   List Styling
+================================ */
+.rate-modal-body ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.rate-modal-body li {
+  margin-bottom: 6px;
+  line-height: 1.4;
+}
+
+.rate-modal-body li.num {
+  font-family: Consolas, Menlo, Monaco, "Courier New", monospace;
+}
+
+.rate-modal-body strong {
+  color: #4caf50;
+}
+
+/* ===============================
+   Scrollbar (WebKit)
+================================ */
+.rate-modal-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.rate-modal-body::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 8px;
+}
+
+.rate-modal-body::-webkit-scrollbar-thumb {
+  background: #0b5f6d;
+  border-radius: 8px;
+}
+
+.rate-modal-body::-webkit-scrollbar-thumb:hover {
+  background: #084c56;
+}
+
+/* ===============================
+   Scrollbar (Firefox)
+================================ */
+.rate-modal-body {
+  scrollbar-width: thin;
+  scrollbar-color: #0b5f6d #f1f1f1;
+}
+
+#avrl-rate-graph-modal {
+  all: initial;
+
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+
+  z-index: 2147483642;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  font-family: 'Montserrat', Arial, sans-serif;
+}
+
+#base-fuel-stack{
+      display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-end;
+    justify-content: flex-start;
+    align-items: baseline;
+}
+
+
+.rate_item {
+  display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.base-rate {
+    font-size: 11px;
+    color: rgb(102, 102, 102);
+    text-transform: uppercase;
+    font-weight: 600;
+}
+
+    .value_info{
+            font-size: 13px;
+            color: rgb(17, 17, 17);
+            font-weight: 700;
+        }
+
+#avrl-rate-header_main{
+  display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    flex-direction: row;
+}

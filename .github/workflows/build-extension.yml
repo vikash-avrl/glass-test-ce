@@ -1,0 +1,111 @@
+name: Build & Release AVRL-Glass
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # --------------------------
+      # Checkout repository
+      # --------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # --------------------------
+      # Setup Node.js
+      # --------------------------
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # --------------------------
+      # Read version from manifest.json
+      # --------------------------
+      - name: Read version from manifest.json
+        id: version
+        run: |
+          VERSION=$(node -p "require('./manifest.json').version")
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Version: $VERSION"
+
+      # --------------------------
+      # Create ZIP
+      # --------------------------
+      - name: Create ZIP
+        run: |
+          mkdir -p dist
+          ZIP_NAME="glass_ce_${{ steps.version.outputs.version }}.zip"
+
+          zip -r "dist/$ZIP_NAME" \
+            auth content icons popup background.js manifest.json \
+            -x "*/.git/*" "*/.github/*" "*.gitignore" "*README.md"
+
+          echo "Created dist/$ZIP_NAME"
+
+      # --------------------------
+      # Authenticate to GCP
+      # --------------------------
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      # --------------------------
+      # Setup gcloud
+      # --------------------------
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # --------------------------
+      # Upload ZIP to GCS (NO folder)
+      # --------------------------
+      - name: Upload ZIP to GCS
+        run: |
+          ZIP_NAME="glass_ce_${{ steps.version.outputs.version }}.zip"
+          gsutil cp "dist/$ZIP_NAME" "gs://glass_ce/$ZIP_NAME"
+
+          echo "Uploaded: gs://glass_ce/$ZIP_NAME"
+
+      # --------------------------
+      # Create or replace Git tag
+      # --------------------------
+      - name: Create or Replace Tag
+        run: |
+          TAG="v${{ steps.version.outputs.version }}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            git tag -d "$TAG"
+            git push --delete origin "$TAG" || true
+          fi
+
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"
+
+      # --------------------------
+      # GitHub Release
+      # --------------------------
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: AVRL-Glass v${{ steps.version.outputs.version }}
+          files: |
+            dist/glass_ce_${{ steps.version.outputs.version }}.zip
+          make_latest: true
+          overwrite: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

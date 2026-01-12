@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AVRL-Glass Storage Bridge</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body, html {
+            height: 100%;
+            width: 100%;
+            overflow: hidden;
+            background: white;
+            transition: background 0.3s ease;
+        }
+
+        body.glass-mode, html.glass-mode {
+            background: transparent !important;
+            transition: none !important;
+        }
+
+        body.glass-mode #loading,
+        body.glass-mode #error {
+            display: none !important;
+        }
+
+        body.glass-mode #client-iframe {
+            background: transparent !important;
+        }
+
+        #client-iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+
+        /* Beautiful Loading Screen */
+        #loading {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(
+  135deg,
+  rgba(4, 93, 105, 0.95) 0%,
+  rgba(3, 54, 61, 0.95) 100%
+);
+
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Montserrat', Arial, sans-serif;
+            z-index: 10000;
+        }
+
+        .loading-spinner {
+            width: 50px;
+            height: 50px;
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid white;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .loading-text {
+            font-size: 16px;
+            font-weight: 600;
+            letter-spacing: 1px;
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        /* Error Display */
+        #error {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, rgba(244, 67, 54, 0.95) 0%, rgba(211, 47, 47, 0.95) 100%);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            color: white;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Montserrat', Arial, sans-serif;
+            text-align: center;
+            padding: 20px;
+            z-index: 10001;
+        }
+
+        #error::before {
+            content: "⚠️";
+            font-size: 50px;
+            margin-bottom: 20px;
+        }
+
+        #error {
+            font-size: 16px;
+            font-weight: 500;
+            max-width: 80%;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Loading AVRL Glass...</div>
+    </div>
+    <div id="error"></div>
+    <iframe id="client-iframe"></iframe>
+
+    <script src="iframe-bridge.js"></script>
+</body>
+</html>
