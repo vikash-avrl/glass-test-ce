@@ -1,7 +1,44 @@
-// iframe-bridge.js - Storage Bridge Script
 
-// Global flag to prevent double-loading (accessible from both inside and outside IIFE)
 window.isLoadingGlass = false;
+
+function isExtensionContextInvalidatedError(errorLike) {
+    const message = typeof errorLike === 'string'
+        ? errorLike
+        : (errorLike?.message || '');
+    return message.toLowerCase().includes('extension context invalidated');
+}
+
+function postContextInvalidatedToast() {
+    window.parent.postMessage({
+        source: 'avrl-glass-bridge',
+        action: 'show-toast',
+        message: 'Context Invalidated please reload the page',
+        duration: 4000
+    }, '*');
+}
+
+function safeBridgeRuntimeSendMessage(payload, callback) {
+    try {
+        chrome.runtime.sendMessage(payload, function (response) {
+            const runtimeError = chrome.runtime?.lastError;
+            if (runtimeError && isExtensionContextInvalidatedError(runtimeError)) {
+                postContextInvalidatedToast();
+            }
+            if (typeof callback === 'function') {
+                callback(response, runtimeError || null);
+            }
+        });
+    } catch (error) {
+        if (isExtensionContextInvalidatedError(error)) {
+            postContextInvalidatedToast();
+            if (typeof callback === 'function') {
+                callback(undefined, error);
+            }
+            return;
+        }
+        throw error;
+    }
+}
 
 async function loadIframeOrToast(url, iframeEl) {
     console.log("[iframe-bridge] loadIframeOrToast called with url:", url);
@@ -46,7 +83,6 @@ async function loadIframeOrToast(url, iframeEl) {
             action: 'hide_iframe'
         }, '*');
         if (res.status == 401) {
-
             console.log("reload_main_page")
             window.parent.postMessage({
                 source: 'avrl-glass-bridge',
@@ -268,6 +304,22 @@ async function loadIframeOrToast(url, iframeEl) {
                 });
                 break;
 
+            case 'api.fetch':
+                safeBridgeRuntimeSendMessage({
+                    action: 'api.fetch',
+                    apiRequest: data.apiRequest
+                }, function (response, runtimeError) {
+                    iframe.contentWindow.postMessage({
+                        source: 'avrl-glass-bridge',
+                        action: 'api.fetch.response',
+                        requestId: requestId,
+                        data: runtimeError
+                            ? { success: false, error: runtimeError.message || 'Extension context invalidated' }
+                            : response
+                    }, '*');
+                });
+                break;
+
             case 'open-login-page':
                 window.parent.postMessage({
                     source: 'avrl-glass-bridge',
@@ -424,7 +476,8 @@ async function loadIframeOrToast(url, iframeEl) {
                 if ((configAttr == "false" || configAttr == null) && !window.isLoadingGlass) {
                     console.log("[iframe-bridge] Loading glass template from check-config-loaded");
                     window.isLoadingGlass = true;
-                    loadIframeOrToast("https://glass.1avrl.com/glass_template", document.getElementById("client-iframe"));
+                    // loadIframeOrToast("https://glass.1avrl.com/glass_template", document.getElementById("client-iframe"));
+                    loadIframeOrToast("C:\\Users\\vikas\\OneDrive\\Desktop\\avrlglassgit\\test_suite_for_glass\\chrome-extension\\template\\template0.html", document.getElementById("client-iframe"));
                 } else {
                     console.log("[iframe-bridge] Config already loaded or loading in progress")
                 }
@@ -460,4 +513,3 @@ async function loadIframeOrToast(url, iframeEl) {
         }
     });
 })();
-

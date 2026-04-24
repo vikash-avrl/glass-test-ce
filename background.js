@@ -3,8 +3,76 @@ chrome.runtime.onInstalled.addListener(() => {
   console.log('AVRL-Glass extension installed successfully!');
 });
 
-// Listen for messages from content scripts
+async function makeApiRequest(apiRequest) {
+  if (!apiRequest || !apiRequest.url) {
+    return {
+      success: false,
+      error: 'Missing API request URL'
+    };
+  }
+
+  const url = new URL(apiRequest.url);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return {
+      success: false,
+      error: 'Unsupported API request URL protocol'
+    };
+  }
+
+  const headers = apiRequest.headers && typeof apiRequest.headers === 'object'
+    ? apiRequest.headers
+    : {};
+  const options = {
+    method: apiRequest.method || 'GET',
+    headers,
+    redirect: apiRequest.redirect || 'follow'
+  };
+
+  if (apiRequest.body !== undefined && apiRequest.body !== null) {
+    options.body = typeof apiRequest.body === 'string'
+      ? apiRequest.body
+      : JSON.stringify(apiRequest.body);
+  }
+
+  const response = await fetch(url.toString(), options);
+  const text = await response.text();
+  let data = null;
+
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (error) {
+    data = { raw: text };
+  }
+
+  if (!response.ok) {
+    return {
+      success: false,
+      status: response.status,
+      error: data?.message || data?.error || `API request failed (Status: ${response.status})`,
+      data
+    };
+  }
+
+  return {
+    success: true,
+    status: response.status,
+    data
+  };
+}
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'api.fetch') {
+    makeApiRequest(request.apiRequest)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({
+          success: false,
+          error: error.message || String(error)
+        });
+      });
+
+    return true;
+  }
+
   if (request.action === 'open-login-page') {
     // Store the current tab ID before opening login page
     const originTabId = sender.tab?.id;

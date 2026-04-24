@@ -1,5 +1,4 @@
 
-
 function createInfoIcon() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 512 512');
@@ -16,11 +15,27 @@ function createInfoIcon() {
   return svg;
 }
 
+function safeRuntimeSendMessageTopLevel(payload, callback) {
+  try {
+    chrome.runtime.sendMessage(payload, (response) => {
+      const runtimeError = chrome.runtime?.lastError || null;
+      if (typeof callback === 'function') {
+        callback(response, runtimeError);
+      }
+    });
+  } catch (error) {
+    if (typeof callback === 'function') {
+      callback(undefined, error);
+    }
+  }
+}
+
 
 // Watch for account selection on render_page_to_user page
 if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
   let hasReturnedToOrigin = false; // Prevent multiple returns
+  let accountSelectionWired = false;
 
   function isOriginTabValid(callback) {
     chrome.storage.local.get(['glass_origin_tab_id', 'glass_origin_tab_expires'], (result) => {
@@ -58,7 +73,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       console.log('[content.js] Account selected, returning to origin tab:', originTabId);
       hasReturnedToOrigin = true;
 
-      chrome.runtime.sendMessage({
+      safeRuntimeSendMessageTopLevel({
         action: 'return-to-origin-tab'
       }, (response) => {
         if (response && response.success) {
@@ -69,6 +84,24 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         }
       });
     });
+  }
+
+  function persistSelectedAccount(accountName) {
+    const trimmedAccount = String(accountName || '').trim();
+    if (!trimmedAccount) return;
+
+    chrome.storage.local.set({ "glass_active_account": trimmedAccount });
+
+    const heading = document.querySelector("H1");
+    const activeUser = heading?.textContent?.replace("AVRL-Glass for", "").trim();
+    if (activeUser) {
+      chrome.storage.local.set({ "glass_active_user": activeUser });
+    }
+  }
+
+  function scheduleReturnToOrigin(delayMs) {
+    if (hasReturnedToOrigin) return;
+    setTimeout(returnToOriginTab, delayMs);
   }
 
   function setupAccountSelectionWatcher() {
@@ -93,15 +126,20 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       const alreadySelected = accountsContainer.querySelector('.account-button.selected, button.selected');
       if (alreadySelected) {
         console.log('[content.js] Account already selected on page load:', alreadySelected.textContent?.trim());
-                if (alreadySelected.textContent?.trim()) {
-          chrome.storage.local.set({"glass_active_account": alreadySelected.textContent?.trim()});
-          if (document.querySelector("H1") && document.querySelector("H1").textContent.replace("AVRL-Glass for","").trim()) {
-            chrome.storage.local.set({"glass_active_user":document.querySelector("H1").textContent.replace("AVRL-Glass for","").trim()
-            })
-          }
-        }
-        setTimeout(returnToOriginTab, 500);
+        persistSelectedAccount(alreadySelected.textContent);
+        scheduleReturnToOrigin(500);
         return;
+      }
+
+      if (!accountSelectionWired) {
+        accountsContainer.addEventListener('click', (event) => {
+          const target = event.target?.closest?.('button, .account-button, .account-item');
+          if (!target) return;
+          console.log('[content.js] Account button clicked:', target.textContent?.trim());
+          persistSelectedAccount(target.textContent);
+          scheduleReturnToOrigin(900);
+        }, true);
+        accountSelectionWired = true;
       }
 
       // Watch for changes to the accounts container and its children
@@ -122,14 +160,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
             if (isButton && target.classList.contains('selected')) {
               console.log('[content.js] Account button selected:', target.textContent?.trim());
-                       if (target.textContent?.trim()) {
-                chrome.storage.local.set({"glass_active_account": target.textContent?.trim()});
-                if (document.querySelector("H1") && document.querySelector("H1").textContent.replace("AVRL-Glass for","").trim()) {
-                  chrome.storage.local.set({"glass_active_user":document.querySelector("H1").textContent.replace("AVRL-Glass for","").trim()
-          })
-                }
-              }
-              setTimeout(returnToOriginTab, 500);
+              persistSelectedAccount(target.textContent);
+              scheduleReturnToOrigin(500);
               observer.disconnect();
               return;
             }
@@ -204,56 +236,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
     // Create toast element
     const toast = document.createElement('div');
-    toast.style.cssText = `
-      all: initial !important;
-      position: fixed !important;
-      bottom: 20px !important;
-      left: 50% !important;
-      transform: translateX(-50%) !important;
-      background: rgba(38, 50, 56, 0.95) !important;
-      color: white !important;
-      padding: 12px 24px !important;
-      border-radius: 6px !important;
-      font-size: 14px !important;
-      font-weight: 500 !important;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
-      z-index: 2147483646 !important;
-      font-family: 'Montserrat', Arial, sans-serif !important;
-      animation: avrlToastSlideUp 0.3s ease-out !important;
-      margin: 0 !important;
-      border: none !important;
-      outline: none !important;
-      text-align: center !important;
-      line-height: 1.4 !important;
-      letter-spacing: normal !important;
-      word-spacing: normal !important;
-      direction: ltr !important;
-      display: block !important;
-      width: auto !important;
-      height: auto !important;
-      max-width: 500px !important;
-      pointer-events: auto !important;
-    `;
+    toast.className = 'avrl-toast';
     toast.textContent = message;
-
-    // Add animation keyframes if not already added
-    if (!document.getElementById('avrl-toast-styles')) {
-      const style = document.createElement('style');
-      style.id = 'avrl-toast-styles';
-      style.textContent = `
-        @keyframes avrlToastSlideUp {
-          from {
-            opacity: 0;
-            transform: translate(-50%, 20px);
-          }
-          to {
-            opacity: 1;
-            transform: translate(-50%, 0);
-          }
-        }
-      `;
-      document.head.appendChild(style);
-    }
 
     // Add to page
     document.body.appendChild(toast);
@@ -268,6 +252,52 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       }, 300);
     }, duration);
   }
+
+  function isExtensionContextInvalidatedError(errorLike) {
+    const message = typeof errorLike === 'string'
+      ? errorLike
+      : (errorLike?.message || '');
+    return message.toLowerCase().includes('extension context invalidated');
+  }
+
+  function showContextInvalidatedToast() {
+    showToast('Context Invalidated please reload the page', 4000);
+  }
+
+  function safeRuntimeSendMessage(payload, callback) {
+    try {
+      chrome.runtime.sendMessage(payload, (response) => {
+        const runtimeError = chrome.runtime?.lastError;
+        if (runtimeError && isExtensionContextInvalidatedError(runtimeError)) {
+          showContextInvalidatedToast();
+        }
+        if (typeof callback === 'function') {
+          callback(response, runtimeError || null);
+        }
+      });
+    } catch (error) {
+      if (isExtensionContextInvalidatedError(error)) {
+        showContextInvalidatedToast();
+        if (typeof callback === 'function') {
+          callback(undefined, error);
+        }
+        return;
+      }
+      throw error;
+    }
+  }
+
+  window.addEventListener('error', (event) => {
+    if (isExtensionContextInvalidatedError(event?.error || event?.message)) {
+      showContextInvalidatedToast();
+    }
+  });
+
+  window.addEventListener('unhandledrejection', (event) => {
+    if (isExtensionContextInvalidatedError(event?.reason)) {
+      showContextInvalidatedToast();
+    }
+  });
   // window.addEventListener("message", (event) => {
   //   if (event.source !== window) return;
   //   if (!event.data || event.data.type !== "WRITE_TO_GLASS_STORAGE") return;
@@ -407,20 +437,31 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       chrome.storage.local.get(['glass_active_account'], function (result) {
         console.log(result);
         if (result && result.glass_active_account) {
-
-          document.getElementById('avrl-glass-iframe').contentWindow.postMessage({
-            source: 'avrl-glass-content-script',
-            action: 'check-config-loaded'
-          }, '*');
-
           var visible = toggleIframe();
+          const iframe = document.getElementById('avrl-glass-iframe');
+          const postConfigLoaded = () => {
+            if (!iframe?.contentWindow) return;
+            iframe.contentWindow.postMessage({
+              source: 'avrl-glass-content-script',
+              action: 'check-config-loaded'
+            }, '*');
+          };
+
+          if (iframe) {
+            if (iframe.contentWindow) {
+              postConfigLoaded();
+            } else {
+              iframe.addEventListener('load', postConfigLoaded, { once: true });
+            }
+          }
+
           sendResponse({ visible: visible });
 
         } else {
 
           showToast('Config not found Please select an account', 3000);
           // Use background script to open login page and store current tab ID
-          chrome.runtime.sendMessage({
+          safeRuntimeSendMessage({
             action: 'open-login-page',
             url: 'https://glass.1avrl.com/render_page_to_user'
           }, (response) => {
@@ -629,26 +670,17 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
   // --- Guest page tooltip helpers and shared range bar builder ---
   let guestTooltip = null;
   function ensureGuestTooltip() {
-    if (guestTooltip) return guestTooltip;
+    if (guestTooltip && guestTooltip.isConnected) return guestTooltip;
     guestTooltip = document.createElement('div');
     guestTooltip.id = 'avrl-guest-tooltip';
-    guestTooltip.style.cssText = `
-      position: fixed !important;
-      background: linear-gradient(135deg, #263238 0%, #37474f 100%) !important;
-      color: white !important;
-      padding: 10px 14px !important;
-      border-radius: 8px !important;
-      font-size: 11px !important;
-      pointer-events: none !important;
-      z-index: 2147483647 !important;
-      white-space: nowrap !important;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.2) !important;
-      opacity: 0 !important;
-      transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
-      border: 1px solid rgba(255, 255, 255, 0.1) !important;
-    `;
     document.body.appendChild(guestTooltip);
     return guestTooltip;
+  }
+
+  function removeGuestTooltip() {
+    const tooltip = document.getElementById('avrl-guest-tooltip');
+    if (tooltip) tooltip.remove();
+    guestTooltip = null;
   }
 
   function showGuestTooltipForEvent(event, content, modalContent) {
@@ -673,17 +705,1191 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     tip.style.opacity = '0';
   }
 
+  function escapeTooltipValue(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatWincacheCurrency(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 'N/A';
+    return '$' + num.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function formatWincacheStop(stop) {
+    if (!stop) return 'N/A';
+    return [
+      stop.city,
+      stop.state,
+      stop.postal_code
+    ].filter(Boolean).join(', ') || 'N/A';
+  }
+
+  function getWincacheWeekColor(weekBucket) {
+    const colors = {
+      1: '#16263a',
+      2: '#243b5a',
+      3: '#315072',
+      4: '#3e6489',
+      5: '#527da3',
+      6: '#6996bc',
+      7: '#86b4d6',
+      8: '#a8d2ef'
+    };
+    return colors[Number(weekBucket)] || '#243b5a';
+  }
+
+  function buildWincacheTooltipCardHtml(record) {
+    const card = record?.tooltip_card;
+    if (!card) return '';
+
+    const header = escapeTooltipValue(card.header || 'WinCache');
+    const headerMeta = escapeTooltipValue(card.header_meta || 'DAT Contribution');
+    const origin = escapeTooltipValue(card.origin || 'N/A');
+    const destination = escapeTooltipValue(card.destination || 'N/A');
+    const pickupDate = escapeTooltipValue(card.pickup_date || 'N/A');
+    const totalCost = escapeTooltipValue(card.total_cost || 'N/A');
+    const linehaulCost = escapeTooltipValue(card.linehaul_cost || 'N/A');
+    const fscCost = escapeTooltipValue(card.fsc_cost || 'N/A');
+
+    return `
+      <div class="wincache-tooltip-card">
+        <div class="wincache-tooltip-header">${header}<span class="wincache-tooltip-header-meta">[${headerMeta}]</span></div>
+        <div class="wincache-tooltip-item">
+          <div class="wincache-tooltip-icon wincache-tooltip-icon-route" aria-hidden="true">
+            <span class="wincache-tooltip-icon-svg">${buildWincachePinIconSvg()}</span>
+          </div>
+          <div class="wincache-tooltip-copy">
+            <div class="wincache-tooltip-value">${origin}</div>
+          </div>
+        </div>
+        <div class="wincache-tooltip-item">
+          <div class="wincache-tooltip-icon" aria-hidden="true">
+            <span class="wincache-tooltip-icon-svg">${buildWincachePinIconSvg()}</span>
+          </div>
+          <div class="wincache-tooltip-copy">
+            <div class="wincache-tooltip-value">${destination}</div>
+          </div>
+        </div>
+        <div class="wincache-tooltip-item">
+          <div class="wincache-tooltip-icon" aria-hidden="true">
+            <span class="wincache-tooltip-icon-svg">${buildWincacheCalendarIconSvg()}</span>
+          </div>
+          <div class="wincache-tooltip-copy">
+            <div class="wincache-tooltip-label wincache-tooltip-inline-label">Pickup: <span class="wincache-tooltip-inline-value">${pickupDate}</span></div>
+          </div>
+        </div>
+        <div class="wincache-tooltip-item">
+          <div class="wincache-tooltip-icon" aria-hidden="true">
+            <span class="wincache-tooltip-money">$</span>
+          </div>
+          <div class="wincache-tooltip-copy">
+            <div class="wincache-tooltip-cost-row">
+              <span class="wincache-tooltip-cost-label">Broker Cost:</span>
+              <span class="wincache-tooltip-accent wincache-tooltip-mono wincache-tooltip-cost-value">${totalCost}</span>
+              <span class="wincache-tooltip-bracket-tag">[All-In]</span>
+            </div>
+            <div class="wincache-tooltip-cost-row">
+              <span class="wincache-tooltip-cost-label">Linehaul:</span>
+              <span class="wincache-tooltip-mono wincache-tooltip-cost-value">${linehaulCost}</span>
+            </div>
+            <div class="wincache-tooltip-cost-row">
+              <span class="wincache-tooltip-cost-label">FSC:</span>
+              <span class="wincache-tooltip-mono wincache-tooltip-cost-value">${fscCost}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildWincachePinIconSvg() {
+    return `
+      <svg viewBox="0 0 24 24" class="wincache-tooltip-svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 21s-5-4.35-5-9a5 5 0 1 1 10 0c0 4.65-5 9-5 9Z"></path>
+        <circle cx="12" cy="12" r="1.8"></circle>
+      </svg>
+    `;
+  }
+
+  function buildWincacheCalendarIconSvg() {
+    return `
+      <svg viewBox="0 0 24 24" class="wincache-tooltip-svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="6" width="16" height="14" rx="2"></rect>
+        <path d="M8 4v4M16 4v4M4 10h16"></path>
+      </svg>
+    `;
+  }
+
+  function buildWincacheTooltipHtml(record) {
+    if (record?.tooltip_card) {
+      return buildWincacheTooltipCardHtml(record);
+    }
+
+    if (Array.isArray(record?.display_rows) && record.display_rows.length) {
+      return `
+        <table class="wincache-tooltip-table">
+          <tbody>
+            ${record.display_rows.map((row) => `
+              <tr>
+                <th>${escapeTooltipValue(row.label)}</th>
+                <td>${escapeTooltipValue(row.value || 'N/A')}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    const stops = Array.isArray(record.stops_info) ? record.stops_info : [];
+    const rateFields = new Set([
+      'allin_amount_broker',
+      'allin_amount_shipper',
+      'linehaul_amount_broker',
+      'linehaul_amount_shipper',
+      'fsc_amount_broker',
+      'fsc_amount_shipper'
+    ]);
+    const hiddenFields = new Set([
+      'stops_info',
+      'wincache_record_id',
+      'system_name',
+      'pickup_date',
+      'equipment_type',
+      'shipper_name',
+      'shipper',
+      'shipperName',
+      'shipper_code',
+      'allin_amount_currency_broker',
+      'allin_amount_currency_shipper',
+      'linehaul_amount_currency_broker',
+      'linehaul_amount_currency_shipper',
+      'fsc_amount_currency_broker',
+      'fsc_amount_currency_shipper'
+    ]);
+    const labelize = (key) => key
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, char => char.toUpperCase())
+      .replace(/\bFsc\b/g, 'FSC')
+      .replace(/\bId\b/g, 'ID');
+    const formatValue = (key, value) => {
+      if (rateFields.has(key)) return formatWincacheCurrency(value);
+      return value;
+    };
+    const rows = [
+      ['Origin', formatWincacheStop(stops[0])],
+      ['Destination', formatWincacheStop(stops[stops.length - 1])],
+      ['Pickup Date', record.pickup_date],
+      ['Shipper', record.shipper_name || record.shipper || record.shipperName || record.shipper_code],
+      ['Broker Cost [All-In]', formatWincacheCurrency(record.allin_amount_broker)],
+      ['Shipper Cost [All-In]', formatWincacheCurrency(record.allin_amount_shipper)],
+      ['Broker Cost [Linehaul]', formatWincacheCurrency(record.linehaul_amount_broker)],
+      ['Shipper Cost [Linehaul]', formatWincacheCurrency(record.linehaul_amount_shipper)],
+      ['Broker Cost [FSC]', formatWincacheCurrency(record.fsc_amount_broker)],
+      ['Shipper Cost [FSC]', formatWincacheCurrency(record.fsc_amount_shipper)]
+    ].filter(([, value]) => value !== undefined && value !== null && value !== '' && value !== 'N/A');
+
+    Object.entries(record || {}).forEach(([key, value]) => {
+      if (hiddenFields.has(key) || rateFields.has(key)) return;
+      if (rows.some(([label]) => label.toLowerCase() === labelize(key).toLowerCase())) return;
+      rows.push([labelize(key), formatValue(key, value)]);
+    });
+
+    return `
+      <table class="wincache-tooltip-table">
+        <tbody>
+          ${rows.map(([label, value]) => `
+            <tr>
+              <th>${escapeTooltipValue(label)}</th>
+              <td>${escapeTooltipValue(value || 'N/A')}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  function showWincacheTooltipForDot(dot, record) {
+    const tip = ensureGuestTooltip();
+    const dotRect = dot.getBoundingClientRect();
+    const modalRect = document.querySelector('.rate-graph-modal-content')?.getBoundingClientRect() || {
+      left: 8,
+      right: window.innerWidth - 8,
+      top: 8,
+      bottom: window.innerHeight - 8
+    };
+    tip.className = 'avrl-wincache-tooltip';
+    tip.innerHTML = buildWincacheTooltipHtml(record);
+    tip.style.opacity = '1';
+    tip.style.transform = 'none';
+
+    const tooltipWidth = tip.offsetWidth || 300;
+    const tooltipHeight = tip.offsetHeight || 120;
+    const gap = 7;
+    const left = Math.max(modalRect.left + 8, Math.min(
+      dotRect.left + (dotRect.width / 2) - (tooltipWidth / 2),
+      modalRect.right - tooltipWidth - 8
+    ));
+    const top = Math.max(8, dotRect.top - tooltipHeight - gap);
+
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+
+  function buildGraphMarkerTooltipHtml(title, value, color) {
+    return `
+      <div class="avrl-graph-marker-tooltip-card" style="--marker-color: ${color || '#045d69'};">
+        <div class="avrl-graph-marker-tooltip-header">${escapeTooltipValue(title || 'Rate Marker')}</div>
+        <div class="avrl-graph-marker-tooltip-value">${escapeTooltipValue(
+          `$${Number(value).toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+          })}`
+        )}</div>
+      </div>
+    `;
+  }
+
+  function formatGraphBadgeValue(value) {
+    return `$${Number(value).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}`;
+  }
+
+  function getNiceAxisStep(rawStep) {
+    if (!Number.isFinite(rawStep) || rawStep <= 0) return 100;
+    const exponent = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const fraction = rawStep / exponent;
+    if (fraction <= 1) return exponent;
+    if (fraction <= 2) return 2 * exponent;
+    if (fraction <= 2.5) return 2.5 * exponent;
+    if (fraction <= 5) return 5 * exponent;
+    return 10 * exponent;
+  }
+
+  function getAxisStepCandidates(rawStep) {
+    const niceStep = getNiceAxisStep(rawStep);
+    const baseSteps = [25, 50, 100, 250, 500, 1000, 2000, 5000, 10000];
+    const candidates = new Set(baseSteps);
+    candidates.add(niceStep);
+    candidates.add(getNiceAxisStep(niceStep * 2));
+    candidates.add(getNiceAxisStep(niceStep / 2));
+    return Array.from(candidates)
+      .filter((step) => Number.isFinite(step) && step > 0)
+      .sort((a, b) => a - b);
+  }
+
+  function estimateAxisLabelFootprintPx(axisMin, axisMax, labelStep, options = {}) {
+    const fontPx = options.labelFontPx || 13;
+    const angleDeg = Math.abs(options.labelRotationDeg ?? 30);
+    const gapPx = options.labelGapPx || 10;
+    const sampleValues = [axisMin, axisMax, axisMin + labelStep, axisMax - labelStep]
+      .filter((value) => Number.isFinite(value));
+    const maxChars = Math.max(
+      4,
+      ...sampleValues.map((value) => `$${Math.round(value).toLocaleString('en-US')}`.length)
+    );
+    const textWidth = maxChars * fontPx * 0.62;
+    const textHeight = fontPx * 1.25;
+    const angle = angleDeg * Math.PI / 180;
+    return (textWidth * Math.cos(angle)) + (textHeight * Math.sin(angle)) + gapPx;
+  }
+
+  function getAdaptiveAxisScale(rawMin, rawMax, width, options = {}) {
+    const minLabelPx = options.minLabelPx || 90;
+    const minLabels = options.minLabels || 4;
+    const maxLabels = options.maxLabels || 20;
+    const padRatio = options.padRatio || 0.08;
+    const safeWidth = Math.max(320, Number(width) || 0);
+    const safeMin = Number.isFinite(rawMin) ? rawMin : 0;
+    const safeMax = Number.isFinite(rawMax) ? rawMax : safeMin + 100;
+    const spread = Math.max(50, safeMax - safeMin);
+    const initialLabelFootprint = Math.max(
+      minLabelPx,
+      estimateAxisLabelFootprintPx(safeMin, safeMax, getNiceAxisStep(spread / 6), options)
+    );
+    const targetLabelCount = Math.max(minLabels, Math.min(maxLabels, Math.round(safeWidth / initialLabelFootprint)));
+    const candidates = getAxisStepCandidates(spread / Math.max(1, targetLabelCount - 1));
+    let bestScale = null;
+
+    for (const labelStep of candidates) {
+      const pad = Math.max(spread * padRatio, labelStep * 0.2);
+      const axisMin = Math.max(0, Math.floor((safeMin - pad) / labelStep) * labelStep);
+      const axisMax = Math.ceil((safeMax + pad) / labelStep) * labelStep;
+      const labelCount = Math.round((axisMax - axisMin) / labelStep) + 1;
+      const pxPerMajor = safeWidth / Math.max(1, labelCount - 1);
+      const requiredPx = Math.max(
+        minLabelPx,
+        estimateAxisLabelFootprintPx(axisMin, axisMax, labelStep, options)
+      );
+      const fits = labelCount <= maxLabels && pxPerMajor >= requiredPx;
+
+      if (!bestScale || Math.abs(labelCount - targetLabelCount) < Math.abs(bestScale.labelCount - targetLabelCount)) {
+        bestScale = { axisMin, axisMax, labelStep, labelCount, pxPerMajor, requiredPx };
+      }
+
+      if (fits && labelCount >= minLabels) {
+        bestScale = { axisMin, axisMax, labelStep, labelCount, pxPerMajor, requiredPx };
+        break;
+      }
+    }
+
+    const axisMin = bestScale.axisMin;
+    const axisMax = bestScale.axisMax;
+    const labelStep = bestScale.labelStep;
+    const labelCount = bestScale.labelCount;
+    const range = Math.max(1, axisMax - axisMin);
+    const minorStep = bestScale.pxPerMajor >= bestScale.requiredPx * 1.35
+      ? (labelStep >= 500 ? labelStep / 5 : labelStep / 2)
+      : null;
+
+    return {
+      minValue: axisMin,
+      maxValue: axisMax,
+      range,
+      labelStep,
+      minorStep
+    };
+  }
+
+  function getGraphMeasureWidth(container, modalContent, fallbackWidth = 860) {
+    const candidates = [
+      container?.clientWidth,
+      container?.getBoundingClientRect?.().width,
+      container?.parentElement?.clientWidth,
+      container?.parentElement?.getBoundingClientRect?.().width,
+      modalContent?.clientWidth,
+      modalContent?.getBoundingClientRect?.().width
+    ];
+    const measured = candidates.find((value) => Number.isFinite(value) && value > 420);
+    return measured || fallbackWidth;
+  }
+
+  function getPremiumSegmentLabel(paTotal, widthPercent, graphWidth) {
+    const widthPx = Math.max(0, (Number(widthPercent) || 0) * (Number(graphWidth) || 0) / 100);
+    const fullValue = `$${Number(paTotal || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const roundedValue = `$${Number(paTotal || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+
+    if (widthPx >= 150) {
+      return `
+        <span class="avrl-bar-seg-label">Premium Augments</span>
+        <span class="avrl-bar-seg-value">${fullValue}</span>
+      `;
+    }
+
+    if (widthPx >= 90) {
+      return `
+        <span class="avrl-bar-seg-label">PA</span>
+        <span class="avrl-bar-seg-value">${fullValue}</span>
+      `;
+    }
+
+    if (widthPx >= 52) {
+      return `<span class="avrl-bar-seg-inline">PA ${roundedValue}</span>`;
+    }
+
+    if (widthPx < 28) {
+      return '';
+    }
+
+    return `<span class="avrl-bar-seg-inline">PA</span>`;
+  }
+
+  function getDatMarkerShortLabel(label) {
+    const normalized = String(label || '').toLowerCase();
+    if (normalized === 'l') return 'DAT-LO';
+    if (normalized === 'r') return 'DAT-AVG';
+    if (normalized === 'h') return 'DAT-HI';
+    if (normalized.includes('low')) return 'DAT-LO';
+    if (normalized.includes('rate') || normalized.includes('avg') || normalized.includes('average')) return 'DAT-AVG';
+    if (normalized.includes('high')) return 'DAT-HI';
+    return label;
+  }
+
+  function normalizeRateMode(bidType) {
+    const normalized = String(bidType || '').toLowerCase().replace(/[\s_\[\]]+/g, '');
+    return normalized.includes('linehaul') ? 'line-haul' : 'all-in';
+  }
+
+  function formatRateModeLabel(mode) {
+    return mode === 'line-haul' ? 'LineHaul' : 'All-In';
+  }
+
+  function toNumericAmount(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+    if (typeof value === 'string') {
+      const cleaned = value.replace(/[^0-9.-]/g, '');
+      const parsed = parseFloat(cleaned);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  function getModeAdjustedRateData(rateData, originalRateMode, selectedRateMode) {
+    const fuel = toNumericAmount(rateData.fuel_rate);
+    const originalBaseRate = toNumericAmount(rateData.baseRate);
+    const originalAvrlRate = toNumericAmount(
+      rateData.avrlRate != null ? rateData.avrlRate : (originalBaseRate + toNumericAmount(rateData.paTotal))
+    );
+
+    let delta = 0;
+    if (originalRateMode === 'all-in' && selectedRateMode === 'line-haul') {
+      delta = -fuel;
+    } else if (originalRateMode === 'line-haul' && selectedRateMode === 'all-in') {
+      delta = fuel;
+    }
+
+    const adjustedBaseRate = Math.max(0, originalBaseRate + delta);
+    const adjustedAvrlRate = Math.max(0, originalAvrlRate + delta);
+
+    return {
+      ...rateData,
+      baseRate: adjustedBaseRate,
+      avrlRate: adjustedAvrlRate,
+      base_rate: adjustedBaseRate,
+      avrl_rate: adjustedAvrlRate,
+      bid_type: formatRateModeLabel(selectedRateMode)
+    };
+  }
+
+  function showGraphMarkerTooltip(anchorEl, options) {
+    const tip = ensureGuestTooltip();
+    const markerRect = anchorEl.getBoundingClientRect();
+    const modalRect = document.querySelector('.rate-graph-modal-content')?.getBoundingClientRect() || {
+      left: 8,
+      right: window.innerWidth - 8,
+      top: 8,
+      bottom: window.innerHeight - 8
+    };
+
+    tip.className = 'avrl-graph-marker-tooltip';
+    tip.innerHTML = buildGraphMarkerTooltipHtml(options?.title, options?.value, options?.color);
+    tip.style.opacity = '1';
+    tip.style.transform = 'none';
+
+    const tooltipWidth = tip.offsetWidth || 130;
+    const tooltipHeight = tip.offsetHeight || 58;
+    const gap = 7;
+    const left = Math.max(modalRect.left + 8, Math.min(
+      markerRect.left + (markerRect.width / 2) - (tooltipWidth / 2),
+      modalRect.right - tooltipWidth - 8
+    ));
+    const top = Math.max(8, markerRect.top - tooltipHeight - gap);
+
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+
+  function getWincacheRecords(rateData) {
+    const records = rateData.wincacheRecords || rateData.wincacheData || [];
+    return Array.isArray(records) ? records : [];
+  }
+
+  function getRenderableWincacheRecords(rateData, selectedWeekBucket = null) {
+    return getWincacheRecords(rateData)
+      .map((record, index) => ({
+        record,
+        index,
+        amount: Number(record?.allin_amount_broker),
+        weekBucket: Number(record?.week_bucket)
+      }))
+      .filter(item => Number.isFinite(item.amount) && item.amount > 0)
+      .filter((item) => {
+        if (!Number.isFinite(selectedWeekBucket) || selectedWeekBucket <= 0) return true;
+        return Number.isFinite(item.weekBucket) && item.weekBucket > 0 && item.weekBucket <= selectedWeekBucket;
+      });
+  }
+
+  function getWincacheFilterBuckets(rateData) {
+    return [1, 2, 3, 4, 5, 6, 7];
+  }
+
+  function getWincacheFilterCounts(rateData) {
+    const records = getRenderableWincacheRecords(rateData, null);
+    const exactCounts = new Map();
+
+    records.forEach((item) => {
+      if (!Number.isFinite(item.weekBucket) || item.weekBucket <= 0) return;
+      exactCounts.set(item.weekBucket, (exactCounts.get(item.weekBucket) || 0) + 1);
+    });
+
+    const cumulativeCounts = {};
+    let runningTotal = 0;
+    for (let weekBucket = 1; weekBucket <= 7; weekBucket += 1) {
+      runningTotal += exactCounts.get(weekBucket) || 0;
+      cumulativeCounts[weekBucket] = runningTotal;
+    }
+
+    return {
+      all: records.length,
+      cumulative: cumulativeCounts
+    };
+  }
+
+  function formatWincacheWeekFilterLabel(weekBucket) {
+    if (!Number.isFinite(weekBucket) || weekBucket <= 0) return 'All';
+    return `Week ${weekBucket}`;
+  }
+
+  function getResolvedWincacheDollarWidth(scaleMetrics, options = {}) {
+    const {
+      dollarWidth = null
+    } = options;
+    if (Number.isFinite(dollarWidth) && dollarWidth > 0) {
+      return dollarWidth;
+    }
+
+    const axisStep = Number(scaleMetrics?.labelStep);
+    if (Number.isFinite(axisStep) && axisStep > 0) {
+      return Math.max(12, Math.min(axisStep * 0.18, axisStep * 0.45, 140));
+    }
+
+    const range = Math.max(1, Number(scaleMetrics?.range) || 1);
+    return Math.max(12, Math.min(range * 0.03, 120));
+  }
+
+  function getWincacheBarConfig(scaleMetrics, options = {}) {
+    const graphWidth = Math.max(320, Number(scaleMetrics?.graphWidth) || 0);
+    const minValue = Number(scaleMetrics?.minValue) || 0;
+    const maxValue = Number(scaleMetrics?.maxValue) || (minValue + (Number(scaleMetrics?.range) || 1));
+    const range = Math.max(1, maxValue - minValue);
+    const resolvedDollarWidth = getResolvedWincacheDollarWidth(scaleMetrics, options);
+    const rawPixelWidth = (resolvedDollarWidth / range) * graphWidth;
+    const hasExplicitDollarWidth = Number.isFinite(options?.dollarWidth) && options.dollarWidth > 0;
+    const pixelWidth = hasExplicitDollarWidth
+      ? Math.max(3, rawPixelWidth)
+      : Math.max(3, Math.min(rawPixelWidth, 18));
+
+    return {
+      resolvedDollarWidth,
+      pixelWidth,
+      color: options.color || 'rgba(34, 94, 45, 0.20)',
+      height: Number.isFinite(options.height) ? options.height : 196,
+      enableKeyboardNudge: options.enableKeyboardNudge === true,
+      selectedColor: options.selectedColor || 'rgba(40, 133, 55, 0.42)'
+    };
+  }
+
+  function attachWincacheKeyboardNudge(container, bars, config = {}) {
+    if (typeof container?._wincacheNudgeCleanup === 'function') {
+      container._wincacheNudgeCleanup();
+      delete container._wincacheNudgeCleanup;
+    }
+
+    if (!config.enableKeyboardNudge || !Array.isArray(bars) || bars.length === 0) {
+      return;
+    }
+
+    const orderedBars = bars
+      .slice()
+      .sort((a, b) => (Number.parseFloat(a.dataset.leftPct) || 0) - (Number.parseFloat(b.dataset.leftPct) || 0));
+    let selectedBar = null;
+
+    const setSelectedBar = (bar) => {
+      if (selectedBar === bar) return;
+      if (selectedBar) {
+        selectedBar.classList.remove('is-selected');
+        if (selectedBar.dataset.baseHeightPx) {
+          selectedBar.style.height = `${selectedBar.dataset.baseHeightPx}px`;
+        }
+      }
+      selectedBar = bar || null;
+      if (selectedBar) {
+        selectedBar.classList.add('is-selected');
+        selectedBar.style.setProperty('--wincache-selected-color', config.selectedColor || 'rgba(40, 133, 55, 0.42)');
+        const baseHeightPx = Number.parseFloat(selectedBar.dataset.baseHeightPx) || selectedBar.getBoundingClientRect().height || 0;
+        if (baseHeightPx > 0) {
+          selectedBar.style.height = `${baseHeightPx + 15}px`;
+        }
+        if (selectedBar._wincacheRecord) {
+          showWincacheTooltipForDot(selectedBar, selectedBar._wincacheRecord);
+        }
+      } else {
+        hideGuestTooltip();
+      }
+    };
+
+    const handleKeydown = (event) => {
+      if (!selectedBar) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const currentIndex = orderedBars.indexOf(selectedBar);
+      if (currentIndex === -1) return;
+      if (event.key === 'ArrowLeft' && currentIndex > 0) {
+        setSelectedBar(orderedBars[currentIndex - 1]);
+        orderedBars[currentIndex - 1].focus();
+      } else if (event.key === 'ArrowRight' && currentIndex < orderedBars.length - 1) {
+        setSelectedBar(orderedBars[currentIndex + 1]);
+        orderedBars[currentIndex + 1].focus();
+      }
+    };
+
+    const handleContainerPointerDown = (event) => {
+      if (!event.target.closest('.avrl-wincache-bar')) {
+        setSelectedBar(null);
+      }
+    };
+    const handleDocumentPointerDown = (event) => {
+      if (!container.contains(event.target)) {
+        setSelectedBar(null);
+      }
+    };
+
+    bars.forEach((bar) => {
+      bar.addEventListener('click', () => {
+        setSelectedBar(bar);
+        bar.focus();
+      });
+    });
+
+    document.addEventListener('keydown', handleKeydown, true);
+    document.addEventListener('mousedown', handleDocumentPointerDown, true);
+    container.addEventListener('mousedown', handleContainerPointerDown, true);
+
+    container._wincacheNudgeCleanup = () => {
+      document.removeEventListener('keydown', handleKeydown, true);
+      document.removeEventListener('mousedown', handleDocumentPointerDown, true);
+      container.removeEventListener('mousedown', handleContainerPointerDown, true);
+      bars.forEach((bar) => bar.classList.remove('is-selected'));
+      selectedBar = null;
+    };
+  }
+
+  function renderWincacheMarkers(container, rateData, scaleMetrics) {
+    const selectedWeekBucket = Number(rateData?.wincacheWeekFilter);
+    const records = getRenderableWincacheRecords(rateData, selectedWeekBucket);
+    const barOptions = rateData?.wincacheBarConfig || {};
+    attachWincacheKeyboardNudge(container, [], {
+      enableKeyboardNudge: barOptions.enableKeyboardNudge === true
+    });
+    const graphWidth = Math.max(
+      320,
+      Number(scaleMetrics?.graphWidth) ||
+      container.clientWidth ||
+      container.getBoundingClientRect().width
+    );
+    if (!records.length) return;
+
+    const config = getWincacheBarConfig({
+      ...scaleMetrics,
+      graphWidth
+    }, barOptions);
+    const barBottom = Number(scaleMetrics.axisY) || 24;
+    const barHeight = Math.max(72, Number(config.height) || 0);
+    const renderedBars = [];
+    records.forEach(item => {
+      const pct = Math.max(0, Math.min(100, ((item.amount - scaleMetrics.minValue) / scaleMetrics.range) * 100));
+
+      const bar = document.createElement('div');
+      bar.className = 'avrl-wincache-bar avrl-graph-marker-hit';
+      bar.style.left = `${pct}%`;
+      bar.style.bottom = `${barBottom}px`;
+      bar.style.width = `${config.pixelWidth}px`;
+      bar.style.height = `${barHeight}px`;
+      bar.dataset.baseHeightPx = String(barHeight);
+      bar.style.background = config.color;
+      bar.dataset.leftPct = pct.toFixed(4);
+      bar.dataset.amount = String(item.amount);
+      bar.dataset.weekBucket = String(item.record?.week_bucket || '');
+      bar.dataset.dollarWidth = String(config.resolvedDollarWidth);
+      bar._wincacheRecord = item.record;
+      bar.setAttribute(
+        'aria-label',
+        `Historical all-in broker rate ${formatWincacheCurrency(item.amount)}`
+      );
+      bar.setAttribute('role', 'button');
+      bar.tabIndex = 0;
+
+      const showTooltip = () => {
+        showWincacheTooltipForDot(bar, item.record);
+      };
+
+      bar.addEventListener('mouseenter', showTooltip);
+      bar.addEventListener('focus', showTooltip);
+      bar.addEventListener('mouseleave', hideGuestTooltip);
+      bar.addEventListener('blur', hideGuestTooltip);
+
+      container.appendChild(bar);
+      renderedBars.push(bar);
+    });
+
+    attachWincacheKeyboardNudge(container, renderedBars, config);
+  }
+
+  function buildContributionDataLabel(rateData, selectedWeekBucket, onChange) {
+    const label = document.createElement('div');
+    label.className = 'avrl-wincache-label';
+    const swatch = document.createElement('span');
+    swatch.className = 'avrl-wincache-filter-swatch';
+    label.appendChild(swatch);
+
+    const title = document.createElement('span');
+    title.className = 'avrl-wincache-filter-title';
+    title.textContent = 'WinCache';
+    label.appendChild(title);
+
+    const counts = getWincacheFilterCounts(rateData);
+    if (!counts.all) {
+      return label;
+    }
+
+    const getSelectedCount = (weekBucket) => {
+      if (!Number.isFinite(weekBucket) || weekBucket <= 0) return counts.all;
+      return counts.cumulative[weekBucket] || 0;
+    };
+
+    const controls = document.createElement('div');
+    controls.className = 'avrl-wincache-filter-group';
+
+    const allOption = document.createElement('label');
+    allOption.className = 'avrl-wincache-filter-option';
+    allOption.innerHTML = `
+      <input type="radio" name="avrl-wincache-filter" value="all" ${!Number.isFinite(selectedWeekBucket) || selectedWeekBucket <= 0 ? 'checked' : ''}>
+      <span>All</span>
+    `;
+    controls.appendChild(allOption);
+
+    getWincacheFilterBuckets(rateData).forEach((weekBucket) => {
+      const option = document.createElement('label');
+      option.className = 'avrl-wincache-filter-option';
+      option.innerHTML = `
+        <input type="radio" name="avrl-wincache-filter" value="${weekBucket}" ${selectedWeekBucket === weekBucket ? 'checked' : ''}>
+        <span>${formatWincacheWeekFilterLabel(weekBucket)}</span>
+      `;
+      controls.appendChild(option);
+    });
+
+    const countLabel = document.createElement('span');
+    countLabel.className = 'avrl-wincache-filter-count';
+    countLabel.textContent = `Count: ${getSelectedCount(selectedWeekBucket)}`;
+    controls.appendChild(countLabel);
+
+    controls.addEventListener('change', (event) => {
+      const input = event.target.closest('input[type="radio"]');
+      if (!input || typeof onChange !== 'function') return;
+      const nextValue = input.value === 'all' ? null : Number(input.value);
+      const resolvedValue = Number.isFinite(nextValue) && nextValue > 0 ? nextValue : null;
+      countLabel.textContent = `Count: ${getSelectedCount(resolvedValue)}`;
+      onChange(resolvedValue);
+    });
+
+    label.appendChild(controls);
+    return label;
+  }
+
+  function buildLaneLabel(routeLabel) {
+    if (!routeLabel) return null;
+    const label = document.createElement('div');
+    label.className = 'avrl-lane-label';
+    label.textContent = routeLabel;
+    return label;
+  }
+
+  function isMissingContributionValue(value) {
+    const num = Number(value);
+    return value == null || value === '' || Number.isNaN(num) || num === -999999 || num === -9999999;
+  }
+
+  function mergeMarkersByValue(markers, keyFn) {
+    const merged = new Map();
+    markers.forEach((marker) => {
+      if (!marker || !Number.isFinite(marker.v) || marker.v === -999999) return;
+      const key = typeof keyFn === 'function'
+        ? String(keyFn(marker))
+        : marker.v.toFixed(2);
+      if (!merged.has(key)) {
+        merged.set(key, Object.assign({}, marker, { labels: [marker.label], titles: [marker.title] }));
+        return;
+      }
+      const existing = merged.get(key);
+      if (!existing.labels.includes(marker.label)) existing.labels.push(marker.label);
+      if (!existing.titles.includes(marker.title)) existing.titles.push(marker.title);
+    });
+
+    return Array.from(merged.values()).map((marker) => Object.assign({}, marker, {
+      label: marker.labels.join(','),
+      title: marker.titles.join(' / '),
+      isMerged: marker.labels.length > 1
+    }));
+  }
+
+  function applyVerticalBadgeOffsets(entries, container, _rowStepPx = 22, rowGapPx = 8) {
+    if (!Array.isArray(entries) || entries.length < 2 || !container) return;
+
+    const containerWidth = Math.max(
+      320,
+      container.clientWidth || container.getBoundingClientRect().width || 0
+    );
+
+    const sortable = entries
+      .filter((entry) => entry?.pill && Number.isFinite(entry.anchorPct))
+      .map((entry) => {
+        const pillRect = entry.pill.getBoundingClientRect();
+        return {
+          ...entry,
+          width: Math.max(1, Number(entry.estimatedWidth) || pillRect.width || entry.pill.offsetWidth || 1),
+          height: Math.max(1, pillRect.height || entry.pill.offsetHeight || 1),
+          anchorX: (entry.anchorPct / 100) * containerWidth,
+          baseBottom: Number.parseFloat(entry.pill.style.bottom) || 0
+        };
+      })
+      .sort((a, b) => {
+        if (Number.isFinite(a.datOrder) && Number.isFinite(b.datOrder)) {
+          return a.datOrder - b.datOrder;
+        }
+        if (Number.isFinite(a.anchorValue) && Number.isFinite(b.anchorValue)) {
+          return a.anchorValue - b.anchorValue;
+        }
+        return a.anchorX - b.anchorX;
+      });
+
+    if (sortable.length < 2) return;
+
+    const rows = [];
+    const rowHeights = [];
+    sortable.forEach((item) => {
+      let rowIndex = 0;
+      for (; rowIndex < rows.length; rowIndex += 1) {
+        const last = rows[rowIndex];
+        const useValueCollision = Number.isFinite(last.anchorValue)
+          && Number.isFinite(item.anchorValue)
+          && Number.isFinite(last.datOrder)
+          && Number.isFinite(item.datOrder)
+          && Number.isFinite(last.collisionValueThreshold)
+          && Number.isFinite(item.collisionValueThreshold);
+        const lastCollisionWidth = last.width * (Number.isFinite(last.collisionWidthFactor) ? last.collisionWidthFactor : 1);
+        const itemCollisionWidth = item.width * (Number.isFinite(item.collisionWidthFactor) ? item.collisionWidthFactor : 1);
+        const minDistance = ((lastCollisionWidth + itemCollisionWidth) / 2) + rowGapPx;
+        const minValueDistance = Math.max(last.collisionValueThreshold || 0, item.collisionValueThreshold || 0);
+        const hasEnoughDistance = useValueCollision
+          ? (item.anchorValue - last.anchorValue) >= minValueDistance
+          : (item.anchorX - last.anchorX) >= minDistance;
+        if (hasEnoughDistance) {
+          rows[rowIndex] = item;
+          break;
+        }
+      }
+      if (rowIndex === rows.length) {
+        rows.push(item);
+      }
+      item.rowIndex = rowIndex;
+      rowHeights[rowIndex] = Math.max(rowHeights[rowIndex] || 0, item.height);
+    });
+
+    const rowOffsets = [];
+    let accumulatedOffset = 0;
+    rowHeights.forEach((height, rowIndex) => {
+      rowOffsets[rowIndex] = accumulatedOffset;
+      accumulatedOffset += (height || 0) + rowGapPx;
+    });
+
+    sortable.forEach((item) => {
+      const verticalOffset = rowOffsets[item.rowIndex] || 0;
+      item.pill.style.bottom = `${item.baseBottom + verticalOffset}px`;
+      item.pill.style.zIndex = `${7 + item.rowIndex}`;
+      if (item.line) {
+        const baseLineHeight = Number.parseFloat(item.line.dataset.baseHeightPx || item.line.style.height) || 0;
+        if (!item.line.dataset.baseHeightPx && baseLineHeight > 0) {
+          item.line.dataset.baseHeightPx = String(baseLineHeight);
+        }
+        if (baseLineHeight > 0) {
+          item.line.style.height = `${baseLineHeight + verticalOffset}px`;
+        }
+      }
+    });
+  }
+
+  function estimateMainDatBadgeWidth(shortLabels, value) {
+    const labelText = Array.isArray(shortLabels) ? shortLabels.join('/') : String(shortLabels || '');
+    const valueText = formatGraphBadgeValue(value);
+    const charWidthPx = 7.4;
+    const horizontalPaddingPx = 22;
+    const minWidthPx = 68;
+    const labelWidthPx = labelText.length * charWidthPx;
+    const valueWidthPx = valueText.length * charWidthPx;
+    return Math.max(minWidthPx, Math.ceil(Math.max(labelWidthPx, valueWidthPx) + horizontalPaddingPx));
+  }
+
+  function getMainDatCollisionValueThreshold(labelStep) {
+    const step = Number(labelStep);
+    if (!Number.isFinite(step) || step <= 0) return 10;
+    return Math.max(8, Math.round(step * 0.2));
+  }
+
+  function getDatOnlyCollisionThreshold(datValues) {
+    const vals = (Array.isArray(datValues) ? datValues : [])
+      .map((value) => Number(value))
+      .filter((value) => Number.isFinite(value) && value > 0)
+      .sort((a, b) => a - b);
+
+    if (vals.length < 2) return 10;
+
+    let minGap = Infinity;
+    for (let index = 1; index < vals.length; index += 1) {
+      minGap = Math.min(minGap, vals[index] - vals[index - 1]);
+    }
+
+    if (!Number.isFinite(minGap) || minGap <= 0) return 10;
+    return Math.max(8, Math.round(minGap * 0.9));
+  }
+
+  function attachGraphMarkerTooltip(targetEl, title, value, color) {
+    const showTooltip = () => showGraphMarkerTooltip(targetEl, { title, value, color });
+    targetEl.addEventListener('mouseenter', showTooltip);
+    targetEl.addEventListener('focus', showTooltip);
+    targetEl.addEventListener('mouseleave', hideGuestTooltip);
+    targetEl.addEventListener('blur', hideGuestTooltip);
+  }
+
+  const GUEST_GRAPH_LAYOUT = {
+    axisHeight: 2,
+    axisBottom: 24,
+    tickMax: 8,
+    labelBottom: 0,
+    barGap: 14,
+    barHeight: 12,
+    contributionPillY: 56,
+    datPillY: 94,
+    wincacheDotY: 134,
+    bidSubPillY: 192
+  };
+
+  function getGuestGraphRange(rateData, graphData) {
+    const wincacheRecords = getRenderableWincacheRecords(rateData, null);
+    const vals = [rateData.datLow, rateData.datRate, rateData.datHigh, rateData.baseRate, rateData.avrlRate]
+      .map((value) => Number(value))
+      .filter((value) => Number.isFinite(value) && value > 0);
+    const baseRate = Number(rateData.baseRate);
+    const avrlRate = Number(rateData.avrlRate);
+    const paTotal = rateData.paTotal != null
+      ? Number(rateData.paTotal)
+      : Math.max(0, avrlRate - baseRate);
+    const compositionFloor = Math.max(0, baseRate - paTotal);
+    if (Number.isFinite(compositionFloor) && compositionFloor > 0) vals.push(compositionFloor);
+
+    wincacheRecords.forEach((item) => {
+      const allInBroker = Number(item?.amount);
+      if (Number.isFinite(allInBroker) && allInBroker > 0) vals.push(allInBroker);
+    });
+
+    Object.values(graphData || {}).forEach((item) => {
+      const value = Number(item?.value);
+      if (Number.isFinite(value) && value !== -999999 && value > 0) vals.push(value);
+    });
+
+    if (rateData.avrlRate != null) vals.push(Number(rateData.avrlRate));
+
+    const vmin = Math.min(...vals);
+    const vmax = Math.max(...vals);
+    const spread = Math.max(100, vmax - vmin);
+    const padding = Math.ceil(spread * 0.4 / 25) * 25;
+    const minValue = Math.floor((vmin - padding) / 25) * 25;
+    const maxValue = Math.ceil((vmax + padding) / 25) * 25;
+
+    return {
+      minValue,
+      maxValue,
+      range: Math.max(1, maxValue - minValue)
+    };
+  }
+
+  function appendGuestGridAndAxis(container, minValue, maxValue, range) {
+    const layout = GUEST_GRAPH_LAYOUT;
+    const barBottom = layout.axisBottom + layout.barGap;
+    const horizontalGuides = [
+      layout.contributionPillY + 10,
+      layout.datPillY + 10,
+      layout.wincacheDotY + 10,
+      layout.bidSubPillY + 8
+    ];
+
+    horizontalGuides.forEach((bottom) => {
+      const guide = document.createElement('div');
+      guide.className = 'avrl-grid-line avrl-grid-line-h';
+      guide.style.bottom = `${bottom}px`;
+      container.appendChild(guide);
+    });
+
+    const axis = document.createElement('div');
+    axis.className = 'avrl-axis';
+    axis.style.bottom = `${layout.axisBottom}px`;
+    axis.style.height = `${layout.axisHeight}px`;
+    container.appendChild(axis);
+
+    const labelsHost = document.createElement('div');
+    labelsHost.className = 'avrl-labels-host';
+    labelsHost.style.bottom = `${layout.labelBottom}px`;
+    labelsHost.style.height = '60px';
+
+    for (let v = Math.floor(minValue / 25) * 25; v <= Math.ceil(maxValue / 25) * 25; v += 25) {
+      const pct = ((v - minValue) / range) * 100;
+      const tickH = (v % 200 === 0) ? layout.tickMax : (v % 100 === 0 ? 5 : 3);
+      const tick = document.createElement('div');
+      tick.className = 'avrl-tick';
+      tick.style.left = `${pct}%`;
+      tick.style.bottom = `${layout.axisBottom}px`;
+      tick.style.height = `${tickH}px`;
+      container.appendChild(tick);
+
+      if (v % 200 !== 0) continue;
+
+      const guide = document.createElement('div');
+      guide.className = 'avrl-grid-line avrl-grid-line-v';
+      guide.style.left = `${pct}%`;
+      container.appendChild(guide);
+
+      const lbl = document.createElement('div');
+      lbl.textContent = `$${Number(v).toLocaleString('en-US')}`;
+      lbl.className = 'avrl-lbl';
+      lbl.style.left = `${pct}%`;
+      lbl.style.bottom = `${layout.labelBottom}px`;
+      labelsHost.appendChild(lbl);
+    }
+
+    container.appendChild(labelsHost);
+
+    return { barBottom };
+  }
+
+  function appendGuestStackedBar(container, rateData, minValue, range, barBottom) {
+    const baseRate = Number(rateData.baseRate) || 0;
+    const avrlRate = Number(rateData.avrlRate) || 0;
+    const paTotal = rateData.paTotal != null
+      ? Number(rateData.paTotal)
+      : (rateData.premiums || []).reduce((sum, premium) => sum + (+premium.amount || 0), 0);
+
+    const bar = document.createElement('div');
+    bar.className = 'avrl-bar';
+    bar.style.bottom = `${barBottom}px`;
+    bar.style.height = `${GUEST_GRAPH_LAYOUT.barHeight}px`;
+
+    const baseW = Math.max(0, Math.min(100, ((baseRate - minValue) / range) * 100));
+    const avrlW = Math.max(0, Math.min(100, ((avrlRate - minValue) / range) * 100));
+    const hasPremiumSegment = avrlRate > baseRate;
+    const actualPremW = hasPremiumSegment ? Math.max(0, avrlW - baseW) : 0;
+    const baseSeg = document.createElement('div');
+    baseSeg.className = 'avrl-base-seg avrl-graph-marker-hit';
+    baseSeg.style.width = `${baseW}%`;
+    bar.appendChild(baseSeg);
+
+    baseSeg.addEventListener('mouseenter', (e) => {
+      showRateTooltip(e, 'Base Rate Transformations', rateData.base_rate_transformation);
+    });
+    baseSeg.addEventListener('mousemove', (e) => positionRateTooltip(e, document.getElementById('rate-info-tooltip')));
+    baseSeg.addEventListener('mouseleave', hideRateTooltip);
+
+    if (hasPremiumSegment) {
+      const premLeft = baseW;
+      const premSeg = document.createElement('div');
+      premSeg.className = 'avrl-pa-seg avrl-graph-marker-hit';
+      premSeg.style.left = `${premLeft}%`;
+      premSeg.style.width = `${actualPremW}%`;
+      premSeg.dataset.actualWidth = `${actualPremW.toFixed(2)}%`;
+      bar.appendChild(premSeg);
+      premSeg.addEventListener('mouseenter', (e) => {
+        showPremiumTooltip(e, rateData.premiums, paTotal);
+      });
+      premSeg.addEventListener('mousemove', (e) => positionRateTooltip(e, document.getElementById('rate-info-tooltip')));
+      premSeg.addEventListener('mouseleave', hideRateTooltip);
+    }
+
+    container.appendChild(bar);
+  }
+
+  function renderGuestMarkerBand(container, markers, bandConfig, minValue, range) {
+    mergeMarkersByValue(markers, bandConfig.keyFn).forEach((marker) => {
+      if (!marker.v || marker.v === -999999) return;
+      const pct = ((marker.v - minValue) / range) * 100;
+      const line = document.createElement('div');
+      line.className = 'avrl-marker-line avrl-graph-marker-hit';
+      line.style.left = `${pct}%`;
+      line.style.bottom = `${GUEST_GRAPH_LAYOUT.axisBottom}px`;
+      line.style.height = `${bandConfig.lineHeight}px`;
+      line.style.background = marker.color;
+
+      const pill = document.createElement('div');
+      pill.textContent = marker.label;
+      pill.className = `${bandConfig.pillClass} avrl-graph-marker-hit`;
+      if (marker.isMerged && bandConfig.mergedClass) pill.classList.add(bandConfig.mergedClass);
+
+      const tooltipText = `${marker.title}: $${Number(marker.v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      pill.setAttribute('title', tooltipText);
+      line.setAttribute('title', tooltipText);
+
+      pill.style.left = `${pct}%`;
+      pill.style.bottom = `${bandConfig.pillBottom}px`;
+      pill.style.background = marker.color;
+      pill.style.color = '#111';
+      pill.style.border = `1px solid ${marker.color}`;
+
+      container.appendChild(line);
+      container.appendChild(pill);
+    });
+  }
+
+  function renderGuestBidSub(container, bidSub, minValue, range) {
+    if (bidSub == null || !Number.isFinite(bidSub)) return;
+    const pct = ((bidSub - minValue) / range) * 100;
+    const line = document.createElement('div');
+    line.className = 'avrl-marker-line avrl-graph-marker-hit';
+    line.style.left = `${pct}%`;
+    line.style.bottom = `${GUEST_GRAPH_LAYOUT.axisBottom}px`;
+    line.style.height = `${GUEST_GRAPH_LAYOUT.bidSubPillY - GUEST_GRAPH_LAYOUT.axisBottom - 3}px`;
+    line.style.background = '#e91e63';
+    line.style.zIndex = '4';
+
+    const pill = document.createElement('div');
+    pill.textContent = 'Bid Sub';
+    pill.className = 'avrl-marker-pill avrl-graph-marker-hit';
+
+    const bidTooltip = `Bid Submission: $${Number(bidSub).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    pill.setAttribute('title', bidTooltip);
+    line.setAttribute('title', bidTooltip);
+
+    pill.style.left = `${pct}%`;
+    pill.style.bottom = `${GUEST_GRAPH_LAYOUT.bidSubPillY}px`;
+    pill.style.color = '#111';
+    pill.style.background = '#f7a8be';
+    pill.style.border = '1px solid #e91e63';
+    pill.style.zIndex = '4';
+
+    container.appendChild(line);
+    container.appendChild(pill);
+  }
+
 
   function createRangeBar(container, rateData, modalContent) {
-
-    console.log(rateData);
     if (!container || !rateData) return;
     container.innerHTML = '';
 
     // ---- Data
+    const fp = rateData.respPkt || rateData;
     const datLow = +rateData.datLow || 0;
     const datHigh = +rateData.datHigh || 0;
     const datRate = +rateData.datRate || 0;
+
+    // ---- DAT Contribution (Simplified logic for graph markers)
+    const graphData = rateData.dat_contribution?.show_in_graph || {};
+    const datContributionLow = +(graphData.dat_contribution_low?.value ?? rateData.dat_contribution_low ?? fp["dat.rateview.yourRate.low_all_in_rate"] ?? 0);
+    const datContributionHigh = +(graphData.dat_contribution_high?.value ?? rateData.dat_contribution_high ?? fp["dat.rateview.yourRate.high_all_in_rate"] ?? 0);
+    const datContributionAvg = +(graphData.dat_contribution_avg?.value ?? rateData.dat_contribution_avg ?? fp["dat.rateview.yourRate.avg_all_in_rate"] ?? 0);
+
+    const contribLowColor = graphData.dat_contribution_low?.color || '#4caf50';
+    const contribAvgColor = graphData.dat_contribution_avg?.color || '#03a9f4';
+    const contribHighColor = graphData.dat_contribution_high?.color || '#ff9800';
+
     const baseRate = +rateData.baseRate || 0;
     const avrlRate = +rateData.avrlRate || 0;
     const bidSub = rateData.avrlRate != null ? +rateData.avrlRate : null;
@@ -691,208 +1897,248 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       ? +rateData.paTotal
       : (rateData.premiums || []).reduce((s, p) => s + (+p.amount || 0), 0);
 
-    // ---- Smart range (pad so all markers fit)
+    const wincacheRecords = getWincacheRecords(rateData);
     const vals = [datLow, datRate, datHigh, baseRate, avrlRate];
+    const compositionFloor = Math.max(0, baseRate - paTotal);
+    if (Number.isFinite(compositionFloor) && compositionFloor > 0) vals.push(compositionFloor);
+    wincacheRecords.forEach(record => {
+      const allInBroker = Number(record?.allin_amount_broker);
+      if (Number.isFinite(allInBroker) && allInBroker > 0) vals.push(allInBroker);
+    });
+    Object.values(graphData).forEach(item => {
+      if (item.value && item.value !== -999999) vals.push(item.value);
+    });
+    if (Object.keys(graphData).length === 0) {
+      vals.push(datContributionLow, datContributionHigh, datContributionAvg);
+    }
+
     if (bidSub != null) vals.push(bidSub);
-    const vmin = Math.min(...vals);
+    const vmin = Math.min(...vals.filter(v => v > 0));
     const vmax = Math.max(...vals);
-    const spread = Math.max(100, vmax - vmin);
-    const padding = Math.ceil(spread * 0.4 / 25) * 25;   // 40% pad to avoid crowding
-    const minValue = Math.floor((vmin - padding) / 25) * 25;
-    const maxValue = Math.ceil((vmax + padding) / 25) * 25;
-    const range = Math.max(1, maxValue - minValue);
+    const graphMeasureWidth = getGraphMeasureWidth(container, modalContent);
+    const axisScale = getAdaptiveAxisScale(
+      vmin,
+      vmax,
+      graphMeasureWidth,
+      { minLabelPx: 36, minLabels: 4, maxLabels: 20, padRatio: 0.08, labelFontPx: 13, labelRotationDeg: 30, labelGapPx: 8 }
+    );
+    const minValue = axisScale.minValue;
+    const maxValue = axisScale.maxValue;
+    const range = axisScale.range;
 
-    // ---- Vertical layout constants (keep everything aligned)
-    const AXIS_H = 2;     // axis line thickness
-    const AXIS_Y = 22;    // baseline (distance from container bottom)
-    const TICK_MAX = 8;     // tallest tick height
-    const LABEL_Y = 0;     // label baseline
-    const BAR_GAP = 14;    // distance axis -> bottom of stacked bar
-    const BAR_H = 12;    // stacked bar height
-    const BAR_Y = AXIS_Y + BAR_GAP;        // bottom of stacked bar
-    const DAT_LINE_H = BAR_GAP + BAR_H + 6;     // rise from axis through bar
-    const DAT_PILL_Y = BAR_Y + BAR_H + 6;       // pill baseline above bar
-    const BIDSUB_H = DAT_LINE_H + 15;         // taller than DAT to stand out
-    const BIDSUB_PILL_Y = AXIS_Y + BIDSUB_H + 3;
-
-    // ---- Axis (no arrows)
+    const AXIS_H = 2;
+    const AXIS_Y = 24;
+    const TICK_MAX = 8;
+    const LABEL_Y = 0;
+    const BAR_GAP = 14;
+    const BAR_H = 64;
+    const BAR_Y = AXIS_Y + BAR_GAP;
+    const CONTRIB_PILL_Y = 100;
+    const DAT_PILL_Y = 142;
+    const WINCACHE_DOT_Y = 214;
+    const BIDSUB_PILL_Y = 254;
+    const DAT_LINE_H = DAT_PILL_Y - AXIS_Y;
+    const CONTRIB_LINE_H = CONTRIB_PILL_Y - AXIS_Y;
+    const BIDSUB_H = BIDSUB_PILL_Y - AXIS_Y - 3;
     const axis = document.createElement('div');
-    axis.style.cssText = `
-    position:absolute; left:0; right:0; bottom:${AXIS_Y}px;
-    height:${AXIS_H}px; background:#ccc; border:none; box-shadow:none;
-  `;
+    axis.className = 'avrl-axis';
+    axis.style.bottom = `${AXIS_Y}px`;
+    axis.style.height = `${AXIS_H}px`;
     container.appendChild(axis);
 
-    // ---- Ticks every 25; labels every 100
     const labelsHost = document.createElement('div');
-    //   labelsHost.style.cssText = `
-    //   position:absolute; left:0; right:0; bottom:${LABEL_Y}px; height:20px;
-    //   font-size:11px; color:#555; font-weight:500;
-    // `;
+    labelsHost.className = 'avrl-labels-host';
+    labelsHost.style.bottom = `${LABEL_Y}px`;
+    labelsHost.style.height = `60px`;
 
-    labelsHost.style.cssText = `
-  position:absolute;
-  left:0; right:0;
-  bottom:${LABEL_Y}px;
-  height:60px;                 /* ⬅️ more space */
-  overflow:visible;            /* ⬅️ allow rotation */
-  font-size:11px;
-  color:#555;
-  font-weight:500;
-`;
+    const majorCount = Math.round((maxValue - minValue) / axisScale.labelStep);
+    const minorPerMajor = axisScale.minorStep ? Math.max(2, Math.round(axisScale.labelStep / axisScale.minorStep)) : 1;
 
-    for (let v = Math.floor(minValue / 25) * 25; v <= Math.ceil(maxValue / 25) * 25; v += 25) {
-      const pct = ((v - minValue) / range) * 100;
-      const tickH = (v % 200 === 0) ? TICK_MAX : (v % 100 === 0 ? 5 : 3);
-      const tick = document.createElement('div');
-      tick.style.cssText = `
-      position:absolute; left:${pct}%; bottom:${AXIS_Y}px;
-      width:1px; height:${tickH}px; background:#777; transform:translateX(-50%);
-      z-index:2;
-    `;
-      container.appendChild(tick);
+    for (let i = 0; i <= majorCount; i += 1) {
+      const majorValue = minValue + (i * axisScale.labelStep);
+      const majorPct = ((majorValue - minValue) / range) * 100;
 
-      if (v % 200 === 0) {
-        const lbl = document.createElement('div');
-        lbl.textContent = `$${Number(v).toLocaleString('en-US')}`;
+      const majorTick = document.createElement('div');
+      majorTick.className = 'avrl-tick';
+      majorTick.style.left = `${majorPct}%`;
+      majorTick.style.bottom = `${AXIS_Y}px`;
+      majorTick.style.height = `${TICK_MAX}px`;
+      container.appendChild(majorTick);
 
-        lbl.style.cssText = `
-  position:absolute;
-  left:${pct}%;
-  bottom:${LABEL_Y}px;
-  white-space:nowrap;
-  font-size:13px;              /* ⬅️ bigger */
-  font-weight:600;
-  font-family:'Consolas','Menlo','Courier New',monospace;
-  transform: translateX(-12%) rotate(30deg);
-`;
+      const lbl = document.createElement('div');
+      lbl.textContent = `$${Number(majorValue).toLocaleString('en-US')}`;
+      lbl.className = 'avrl-lbl';
+      lbl.style.left = `${majorPct}%`;
+      lbl.style.bottom = `${LABEL_Y}px`;
+      labelsHost.appendChild(lbl);
 
+      if (!axisScale.minorStep || i === majorCount) continue;
 
-        labelsHost.appendChild(lbl);
+      for (let j = 1; j < minorPerMajor; j += 1) {
+        const minorValue = majorValue + (j * axisScale.minorStep);
+        if (minorValue >= maxValue) break;
+        const minorPct = ((minorValue - minValue) / range) * 100;
+        const minorTick = document.createElement('div');
+        minorTick.className = 'avrl-tick';
+        minorTick.style.left = `${minorPct}%`;
+        minorTick.style.bottom = `${AXIS_Y}px`;
+        minorTick.style.height = '4px';
+        container.appendChild(minorTick);
       }
     }
     container.appendChild(labelsHost);
 
-    // ---- Stacked bar (flat ends)
     const bar = document.createElement('div');
-    bar.style.cssText = `
-    position:absolute; left:0; right:0; bottom:${BAR_Y}px; height:${BAR_H}px;
-    background:#eee; border-radius:0; overflow:hidden; z-index:2;
-  `;
-    // Base (blue) from min to base
-    const baseW = Math.max(0, ((baseRate - minValue) / range) * 100);
+    bar.className = 'avrl-bar';
+    bar.style.bottom = `${BAR_Y}px`;
+    bar.style.height = `${BAR_H}px`;
+    const baseW = Math.max(0, Math.min(100, ((baseRate - minValue) / range) * 100));
+    const avrlW = Math.max(0, Math.min(100, ((avrlRate - minValue) / range) * 100));
+    bar.style.width = `${Math.max(0, Math.min(100, avrlW))}%`;
+    const hasPremiumSegment = avrlRate > baseRate;
+    const actualPremW = hasPremiumSegment ? Math.max(0, avrlW - baseW) : 0;
+    const baseSegW = avrlW > 0 ? (baseW / avrlW) * 100 : 0;
+    const premSegLeft = avrlW > 0 ? (baseW / avrlW) * 100 : 0;
+    const premSegW = avrlW > 0 ? (actualPremW / avrlW) * 100 : 0;
     const baseSeg = document.createElement('div');
-    baseSeg.style.cssText = `
-    position:absolute; left:0; width:${baseW}%; bottom:0; top:0;
-    background:#2196f3; border-radius:0; cursor:pointer; pointer-events:auto;
-  `;
+    baseSeg.className = 'avrl-base-seg avrl-graph-marker-hit';
+    baseSeg.style.width = `${Math.max(0, Math.min(100, baseSegW))}%`;
+    const baseSegContent = document.createElement('span');
+    baseSegContent.className = 'avrl-bar-seg-content';
+    baseSegContent.innerHTML = `
+      <span class="avrl-bar-seg-label">Base Rate</span>
+      <span class="avrl-bar-seg-value">$${Number(baseRate || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+    `;
+    baseSeg.appendChild(baseSegContent);
     bar.appendChild(baseSeg);
 
-    // Add hover tooltip for base segment
     baseSeg.addEventListener('mouseenter', (e) => {
-      console.log('Base segment hovered', rateData.base_rate_transformation);
       showRateTooltip(e, 'Base Rate Transformations', rateData.base_rate_transformation);
     });
+    baseSeg.addEventListener('mousemove', (e) => positionRateTooltip(e, document.getElementById('rate-info-tooltip')));
     baseSeg.addEventListener('mouseleave', hideRateTooltip);
 
-    // Premium (purple) from base to avrl
-    if (avrlRate > baseRate) {
-      const premLeft = ((baseRate - minValue) / range) * 100;
-      const premW = ((avrlRate - baseRate) / range) * 100;
+    if (hasPremiumSegment) {
+      const premLeft = baseW;
       const premSeg = document.createElement('div');
-      premSeg.style.cssText = `
-      position:absolute; left:${premLeft}%; width:${premW}%; bottom:0; top:0;
-      background:#9c27b0; border-radius:0; cursor:pointer; pointer-events:auto;
-    `;
+      premSeg.className = 'avrl-pa-seg avrl-graph-marker-hit';
+      if (actualPremW < 18) premSeg.classList.add('avrl-pa-seg-compact');
+      premSeg.style.left = `${Math.max(0, Math.min(100, premSegLeft))}%`;
+      premSeg.style.width = `${Math.max(0, Math.min(100, premSegW))}%`;
+      premSeg.dataset.actualWidth = `${actualPremW.toFixed(2)}%`;
+      const premSegContent = document.createElement('span');
+      premSegContent.className = 'avrl-bar-seg-content';
+      premSegContent.innerHTML = getPremiumSegmentLabel(paTotal, actualPremW, graphMeasureWidth);
+      premSeg.appendChild(premSegContent);
       bar.appendChild(premSeg);
 
-      // Add hover tooltip for premium segment
       premSeg.addEventListener('mouseenter', (e) => {
-        console.log('Premium segment hovered', rateData.premiums);
         showPremiumTooltip(e, rateData.premiums, paTotal);
       });
+      premSeg.addEventListener('mousemove', (e) => positionRateTooltip(e, document.getElementById('rate-info-tooltip')));
       premSeg.addEventListener('mouseleave', hideRateTooltip);
     }
     container.appendChild(bar);
 
     // ---- DAT markers (rise from axis baseline)
-    const dats = [
-      { v: datLow, label: 'L', color: '#4caf50', title: 'DAT Low' },
-      { v: datRate, label: 'A', color: '#03a9f4', title: 'DAT Average' },
-      { v: datHigh, label: 'H', color: '#ff9800', title: 'DAT High' },
-    ];
+    const dats = mergeMarkersByValue([
+      { v: datLow, label: 'L', shortLabel: 'Lo', color: '#4caf50', title: 'DAT Low' },
+      { v: datRate, label: 'R', shortLabel: 'Avg', color: '#00bcd4', title: 'DAT Rate' },
+      { v: datHigh, label: 'H', shortLabel: 'Hi', color: '#ff9800', title: 'DAT High' },
+    ], (marker) => Number(marker.v).toFixed(2));
+    const datOnlyCollisionThreshold = getDatOnlyCollisionThreshold([datLow, datRate, datHigh]);
+    const datBadgeEntries = [];
     dats.forEach(m => {
+      if (!m.v) return;
       const pct = ((m.v - minValue) / range) * 100;
       const line = document.createElement('div');
-      line.style.cssText = `
-      position:absolute; left:${pct}%; bottom:${AXIS_Y}px;
-      width:2px; height:${DAT_LINE_H}px; background:${m.color};
-      transform:translateX(-50%); z-index:3; cursor:pointer;
-    `;
-      const pill = document.createElement('div');
-      pill.textContent = m.label;
+      line.className = 'avrl-marker-line avrl-graph-marker-hit';
+      line.style.left = `${pct}%`;
+      line.style.bottom = `${AXIS_Y}px`;
+      line.style.height = `${DAT_LINE_H}px`;
+      line.style.background = 'rgba(92, 108, 124, 0.72)';
 
-      // Set title attribute for native tooltip
+      const pill = document.createElement('div');
+      pill.className = 'avrl-marker-square avrl-graph-marker-hit';
+      if (m.isMerged) pill.classList.add('avrl-marker-square-merged');
+      const shortLabels = (m.labels || [m.label]).map(getDatMarkerShortLabel);
+      pill.innerHTML = `
+        <span class="avrl-marker-badge-label">${escapeTooltipValue(shortLabels.join('/'))}</span>
+        <span class="avrl-marker-badge-value">${escapeTooltipValue(formatGraphBadgeValue(m.v))}</span>
+      `;
+
       const tooltipText = `${m.title}: $${Number(m.v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       pill.setAttribute('title', tooltipText);
       line.setAttribute('title', tooltipText);
 
-      pill.style.cssText = `
-      position:absolute; left:${pct}%; bottom:${DAT_PILL_Y}px;
-      transform:translateX(-50%);
-      background:#fff; color:${m.color}; border:1px solid ${m.color};
-      border-radius:4px; padding:1px 5px; font-size:10px; font-weight:600; z-index:3;
-      cursor:pointer; transition:all 0.2s ease;
-    `;
-
-      // Add scale effect on hover
-      pill.addEventListener('mouseenter', () => {
-        pill.style.transform = 'translateX(-50%) scale(1.1)';
-      });
-      pill.addEventListener('mouseleave', () => {
-        pill.style.transform = 'translateX(-50%)';
-      });
+      pill.style.left = `${pct}%`;
+      pill.style.bottom = `${DAT_PILL_Y}px`;
+      pill.removeAttribute('title');
+      line.removeAttribute('title');
+      pill.addEventListener('mouseenter', () => pill.classList.add('is-hovered'));
+      pill.addEventListener('mouseleave', () => pill.classList.remove('is-hovered'));
+      pill.addEventListener('focus', () => pill.classList.add('is-hovered'));
+      pill.addEventListener('blur', () => pill.classList.remove('is-hovered'));
 
       container.appendChild(line);
       container.appendChild(pill);
+      datBadgeEntries.push({
+        pill,
+        line,
+        anchorPct: pct,
+        anchorValue: Number(m.v),
+        datOrder: Number(m.v),
+        estimatedWidth: estimateMainDatBadgeWidth(shortLabels, m.v),
+        collisionWidthFactor: 0.76,
+        collisionValueThreshold: datOnlyCollisionThreshold
+      });
     });
+    applyVerticalBadgeOffsets(datBadgeEntries, container, 24, 16);
 
-    // ---- Bid/Sub marker (also from axis baseline, taller)
     if (bidSub != null && isFinite(bidSub)) {
       const pct = ((bidSub - minValue) / range) * 100;
       const bLine = document.createElement('div');
-      bLine.style.cssText = `
-      position:absolute; left:${pct}%; bottom:${AXIS_Y}px;
-      width:2px; height:${BIDSUB_H}px; background:#e91e63;
-      transform:translateX(-50%); z-index:4; cursor:pointer;
-    `;
-      const bPill = document.createElement('div');
-      bPill.textContent = 'Bid Sub';
+      bLine.className = 'avrl-marker-line avrl-graph-marker-hit';
+      bLine.style.left = `${pct}%`;
+      bLine.style.bottom = `${AXIS_Y}px`;
+      bLine.style.height = `${BIDSUB_PILL_Y - AXIS_Y + 1}px`;
+      bLine.style.background = 'rgba(92, 108, 124, 0.72)';
+      bLine.style.zIndex = '4';
 
-      // Set title attribute for native tooltip
+      const bPill = document.createElement('div');
+      bPill.className = 'avrl-marker-pill avrl-graph-marker-hit';
+      const bidTypeText = String(rateData.bid_type || 'All-In').replace(/line-?haul/i, 'LineHaul');
+      bPill.innerHTML = `
+        <span class="avrl-marker-badge-label">Bid Sub</span>
+        <span class="avrl-marker-badge-value">${escapeTooltipValue(formatGraphBadgeValue(bidSub))}</span>
+        <span class="avrl-marker-badge-meta">[${escapeTooltipValue(bidTypeText)}]</span>
+      `;
+
       const bidTooltip = `Bid Submission: $${Number(bidSub).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       bPill.setAttribute('title', bidTooltip);
       bLine.setAttribute('title', bidTooltip);
 
-      bPill.style.cssText = `
-      position:absolute; left:${pct}%; bottom:${BIDSUB_PILL_Y}px;
-      transform:translateX(-50%);
-      background:#fff; color:#e91e63; border:1px solid #e91e63;
-      border-radius:4px; padding:1px 5px; font-size:10px; font-weight:600; z-index:4;
-      cursor:pointer; transition:all 0.2s ease;
-    `;
-
-      // Add scale effect on hover
-      bPill.addEventListener('mouseenter', () => {
-        bPill.style.transform = 'translateX(-50%) scale(1.1)';
-      });
-      bPill.addEventListener('mouseleave', () => {
-        bPill.style.transform = 'translateX(-50%)';
-      });
+      bPill.style.left = `${pct}%`;
+      bPill.style.bottom = `${BIDSUB_PILL_Y}px`;
+      bPill.style.zIndex = '4';
+      bPill.removeAttribute('title');
+      bLine.removeAttribute('title');
 
       container.appendChild(bLine);
       container.appendChild(bPill);
     }
+
+    renderWincacheMarkers(container, rateData, {
+      minValue,
+      maxValue,
+      range,
+      labelStep: axisScale.labelStep,
+      graphWidth: graphMeasureWidth,
+      axisY: AXIS_Y,
+      bidSubPillY: BIDSUB_PILL_Y,
+      wincacheDotY: WINCACHE_DOT_Y,
+      wincacheLineY: DAT_PILL_Y + 36
+    });
   }
 
 
@@ -952,9 +2198,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
   function positionTooltipBelow(event, html) {
     const tip = ensureGuestTooltip();
     tip.innerHTML = html;
+    tip.className = ''; // Reset class if needed
     tip.style.opacity = '1';
-    tip.style.whiteSpace = 'normal';
-    tip.style.width = '220px';
     tip.style.left = event.clientX + 'px';
     tip.style.top = event.clientY + 25 + 'px'; // directly below
     tip.style.transform = 'translateX(-50%)';
@@ -992,11 +2237,11 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     title.textContent = 'Base Rate Transformations';
 
     let html = `
-      <table style="width:100%;font-size:11px;border-collapse:collapse;line-height:1.45;">
+      <table class="rate-info-table">
         <colgroup>
-          <col style="width:60%;">
-          <col style="width:20%;">
-          <col style="width:20%;">
+          <col class="w-60">
+          <col class="w-20">
+          <col class="w-20">
         </colgroup>
         <tbody>
     `;
@@ -1011,10 +2256,10 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         // --- TOTAL ROW ---
         if (isTotal) {
           html += `
-            <tr style="border-top:2px solid #000;font-weight:600;">
-              <td style="padding:4px 6px;">${t.label}</td>
+            <tr class="total-row">
+              <td>${t.label}</td>
               <td></td>
-              <td style="text-align:right;padding:4px 6px;${mono};font-weight:700;">
+              <td class="right mono bold">
                 ${fmt(t.value)}
               </td>
             </tr>`;
@@ -1025,8 +2270,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         if (isNaive) {
           html += `
             <tr>
-              <td style="padding:4px 6px;">${t.label}</td>
-              <td style="text-align:right;padding:4px 6px;${mono};">${fmt(t.value)}</td>
+              <td>${t.label}</td>
+              <td class="right mono">${fmt(t.value)}</td>
               <td></td>
             </tr>`;
           return;
@@ -1035,18 +2280,11 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         // --- NORMAL TRANSFORMATION ROWS ---
         html += `
           <tr>
-            <td style="
-              padding:4px 6px;
-              color:#333;
-              white-space:nowrap;
-              overflow:hidden;
-              text-overflow:ellipsis;
-              max-width:160px;
-            ">
+            <td class="label-cell">
               <span title="${t.label}">${t.label}</span>
             </td>
             <td></td>
-            <td style="text-align:right;padding:4px 6px;${mono};color:${deltaColor};">
+            <td class="right mono" style="color:${deltaColor};">
               ${deltaFormatted}
             </td>
           </tr>`;
@@ -1059,7 +2297,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     content.innerHTML = html;
 
     positionRateTooltip(event, tooltip);
-    tooltip.style.opacity = '1';  // Set opacity directly
+    tooltip.classList.add('show');
+    tooltip.style.opacity = '1';
 
     console.log('Tooltip positioned and opacity set:', {
       position: { left: tooltip.style.left, top: tooltip.style.top },
@@ -1080,7 +2319,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
     title.textContent = 'Premium Augments';
 
-    let html = `<table style="width:auto;font-size:11px;border-collapse:collapse;table-layout:auto;">`;
+    let html = `<table class="premium-tooltip-table">`;
 
     if (premiums?.length) {
       premiums.forEach((p, idx) => {
@@ -1089,29 +2328,16 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         // truncate long descriptions but show full on hover
         const shortDesc =
           desc.length > 35
-            ? `<span title="${desc}" style="display:inline-block;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${desc}</span>`
+            ? `<span title="${desc}" class="desc-cell">${desc}</span>`
             : desc;
 
         html += `
-          <tr style="border-top:${idx === 0 ? 'none' : '1px solid #eee'};">
-            <td style="
-              padding:4px 6px;
-              white-space:nowrap;
-              overflow:hidden;
-              text-overflow:ellipsis;
-              max-width:180px;
-              color:#333;
-            ">
+          <tr>
+            <td class="desc-cell">
               ${shortDesc}
             </td>
-            <td class="rate-num" style="
-              text-align:right;
-              padding:4px 6px;
-              font-family:'Consolas','Menlo','Courier New',monospace;
-              letter-spacing:0.3px;
-              color:#111;
-            ">
-              $${p.amount.toFixed(2)}
+            <td class="num-cell">
+              $${Number(p.amount || 0).toFixed(2)}
             </td>
           </tr>
         `;
@@ -1119,16 +2345,10 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
       // Total row at the end
       html += `
-        <tr style="border-top:1px solid #ccc;">
-          <td style="padding:6px 6px;font-weight:600;color:#000;">Total</td>
-          <td class="rate-num" style="
-            text-align:right;
-            padding:6px 6px;
-            font-weight:600;
-            font-family:'Consolas','Menlo','Courier New',monospace;
-            color:#000;
-          ">
-            $${total.toFixed(2)}
+        <tr class="total-row">
+          <td class="total-label">Total</td>
+          <td class="total-num">
+            $${Number(total || 0).toFixed(2)}
           </td>
         </tr>
       `;
@@ -1140,7 +2360,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     content.innerHTML = html;
 
     positionRateTooltip(event, tooltip);
-    tooltip.style.opacity = '1';  // Set opacity directly
+    tooltip.classList.add('show');
+    tooltip.style.opacity = '1';
 
     console.log('Premium tooltip positioned and opacity set:', {
       position: { left: tooltip.style.left, top: tooltip.style.top },
@@ -1154,7 +2375,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     if (!tooltip) return;
 
     window.tooltipHideTimer = setTimeout(() => {
-      tooltip.style.opacity = '0';  // Set opacity directly
+      tooltip.classList.remove('show');
+      tooltip.style.opacity = '0';
     }, 100);
   }
 
@@ -1273,123 +2495,106 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
   function showRateGraphModal(rateData) {
     if (!isTopFrame || !rateData) return;
 
+    // Define graphData early to ensure it's in scope for the whole function
+    const graphData = rateData.dat_contribution?.show_in_graph || {};
+
     // Create modal overlay
     const modalOverlay = document.createElement('div');
     modalOverlay.id = 'avrl-rate-graph-modal';
+    let modalClosed = false;
 
 
     // Create modal content
     const modalContent = document.createElement('div');
-    modalContent.style.cssText = `
-      background: white !important;
-      border-radius: 12px !important;
-      padding: 30px !important;
-      max-width: 900px !important;
-      width: 90% !important;
-      max-height: 90vh !important;
-      overflow-y: hidden !important;
-      overflow-x: hidden !important;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3) !important;
-      position: relative !important;
-    `;
+    modalContent.className = 'rate-graph-modal-content';
 
     // Create close button
     const closeBtn = document.createElement('button');
     closeBtn.innerHTML = '×';
-    closeBtn.style.cssText = `
-      position: absolute !important;
-      top: 15px !important;
-      right: 15px !important;
-      background: none !important;
-      border: none !important;
-      font-size: 32px !important;
-      cursor: pointer !important;
-      color: #666 !important;
-      line-height: 1 !important;
-      padding: 0 !important;
-      width: 32px !important;
-      height: 32px !important;
-    `;
-    closeBtn.onclick = function () {
-      document.body.removeChild(modalOverlay);
-      const tooltip = document.getElementById('avrl-guest-tooltip');
-      if (tooltip) tooltip.remove();
+    closeBtn.className = 'rate-graph-close-btn';
+    const closeRateGraphModal = function () {
+      if (modalClosed) return;
+      modalClosed = true;
+      if (modalOverlay.parentNode) {
+        modalOverlay.parentNode.removeChild(modalOverlay);
+      }
+      document.removeEventListener('keydown', escHandler);
+      removeGuestTooltip();
       const rateTooltip = document.getElementById('rate-info-tooltip');
       if (rateTooltip) rateTooltip.remove();
     };
+    closeBtn.onclick = closeRateGraphModal;
 
     // Create header
     const header = document.createElement('div');
-    header.style.cssText = `
-      margin-bottom: 5px !important;
-      padding-bottom: 5px !important;
-      border-bottom: 2px solid #045d69 !important;
-    `;
+    header.className = 'rate-graph-header';
     const title = document.createElement('h3');
     title.textContent = 'Rate Breakdown';
-    title.style.cssText = `
-      font-size: 20px !important;
-      color: #045d69 !important;
-      margin: 0 !important;
-      font-weight: 700 !important;
-    `;
+    title.className = 'rate-graph-title';
     header.appendChild(title);
 
     // Create graph container - same style as iframe but bigger
     const graphContainer = document.createElement('div');
     graphContainer.id = 'guest-rate-graph';
-    graphContainer.style.cssText = `
-      margin: 30px 0 !important;
-      padding: 30px !important;
-      background: #f9f9f9 !important;
-      border-radius: 8px !important;
-      overflow-x: hidden !important;
-      width: 100% !important;
-      box-sizing: border-box !important;
-    `;
+    graphContainer.className = 'rate-graph-container';
 
     // Original Header (Restored)
     const graphTitle = document.createElement('div');
     graphTitle.textContent = 'AVRL Glass Composition: Base Rate + Premium Augments';
-    graphTitle.style.cssText = `
-      font-size: 23px !important;
-      font-weight: 600 !important;
-      margin-bottom: 20px !important;
-      color: #333 !important;
-      text-align: center !important;
-    `;
+    graphTitle.className = 'rate-graph-main-title';
     graphContainer.appendChild(graphTitle);
 
     // Top Info Block (AVRL-Glass Rate + Bid Type)
-    const glassRateVal = rateData.avrlRate || (rateData.baseRate + (rateData.paTotal || 0));
-    const bidTypeVal = rateData.bid_type || 'All-In'; // Default to All-In if not provided
+    const originalRateMode = normalizeRateMode(rateData.bid_type);
+    let selectedRateMode = originalRateMode;
+    let selectedWincacheWeekBucket = null;
     var header_temp = document.createElement('div');
     header_temp.id = 'avrl-rate-header_main';
+    const headerLeft = document.createElement('div');
+    headerLeft.className = 'avrl-rate-header-left';
     const topInfo = document.createElement('div');
     topInfo.id = 'avrl-rate-header';
-    topInfo.style.cssText = `
-      display: flex;
-      justify-content: flex-start;
-      align-items: center;
-      margin-bottom: 15px;
-      padding-bottom: 15px;
-      border-bottom: 1px solid #eee;
-      gap: 15px;
-    `;
+    topInfo.className = 'rate-graph-top-info';
 
-    // Style matching the screenshot + User request for color & interaction
-    // Label: #03363d, Value: Monospace + pointer + copy event
-    topInfo.innerHTML = `
-      <div style="font-size: 11px; font-weight: 600; color: #03363d;">AVRL-Glass Rate:</div>
-      <div id="glass-rate-value" title="Click to copy">$${Number(glassRateVal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-      <div style="font-size: 14px; color: #757575;">[${bidTypeVal}]</div>
-    `;
+    const rateLabelSmall = document.createElement('div');
+    rateLabelSmall.className = 'rate-graph-label-small';
+    rateLabelSmall.textContent = 'AVRL-Glass Rate:';
+
+    const glassRateValueEl = document.createElement('div');
+    glassRateValueEl.id = 'glass-rate-value';
+    glassRateValueEl.title = 'Click to copy';
+
+    const bidTypeDisplayEl = document.createElement('div');
+    bidTypeDisplayEl.className = 'rate-graph-bid-type';
+
+    topInfo.appendChild(rateLabelSmall);
+    topInfo.appendChild(glassRateValueEl);
+    topInfo.appendChild(bidTypeDisplayEl);
     createRateInfoHover(topInfo, rateData);
-    header_temp.appendChild(topInfo);
+    headerLeft.appendChild(topInfo);
+
+    const rateModeToggle = document.createElement('div');
+    rateModeToggle.className = 'avrl-rate-mode-toggle';
+    rateModeToggle.innerHTML = `
+      <button type="button" class="avrl-rate-mode-btn" data-mode="all-in">All-In</button>
+      <button type="button" class="avrl-rate-mode-btn" data-mode="line-haul">LineHaul</button>
+    `;
+    headerLeft.appendChild(rateModeToggle);
+
+    const laneLabel = buildLaneLabel(rateData.lane_label);
+    if (laneLabel) {
+      headerLeft.appendChild(laneLabel);
+    }
+    const contributionLabel = buildContributionDataLabel(rateData, selectedWincacheWeekBucket, (nextWeekBucket) => {
+      selectedWincacheWeekBucket = nextWeekBucket;
+      renderHeaderAndGraphForMode();
+    });
+    contributionLabel.classList.add('avrl-wincache-label-header');
+    headerLeft.appendChild(contributionLabel);
+    header_temp.appendChild(headerLeft);
 
     var fuel_base_container = document.createElement('div');
     fuel_base_container.id = 'base-fuel-stack';
-
 
     // Helper function for US currency formatting
     const formatUSD = (value) => {
@@ -1398,34 +2603,22 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       return '$' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     };
 
-    var base_div = document.createElement('div');
-    base_div.className = 'rate_item';
+    fuel_base_container.className = 'stack-container';
 
-    var span1 = document.createElement('span');
-    span1.textContent = 'BASE:';
-    span1.className = "base-rate"
-    base_div.appendChild(span1);
-    var strong1 = document.createElement('strong');
-    strong1.textContent = formatUSD(rateData.baseRate);
-    strong1.className = "num"
-    strong1.classList.add('value_info');
-    base_div.appendChild(strong1);
-    fuel_base_container.appendChild(base_div);
-
-
-    var fuel_div = document.createElement('div');
-    fuel_div.className = 'rate_item';
-
-    var span2 = document.createElement('span');
-    span2.className = "base-rate"
-    span2.textContent = 'FUEL:';
-    fuel_div.appendChild(span2);
-    var strong2 = document.createElement('strong');
-    strong2.textContent = formatUSD(rateData.fuel_rate);
-    strong2.className = "num"
-    strong2.classList.add('value_info');
-    fuel_div.appendChild(strong2);
-    fuel_base_container.appendChild(fuel_div);
+    const createStackItem = (label, value, color) => {
+      const item = document.createElement('div');
+      item.className = 'stack-item';
+      const l = document.createElement('span');
+      l.className = 'stack-item-label';
+      l.textContent = label;
+      const v = document.createElement('strong');
+      v.className = 'stack-item-value';
+      v.style.color = color || '#111';
+      v.textContent = value;
+      item.appendChild(l);
+      item.appendChild(v);
+      return item;
+    };
 
     // BidSub/BaseRate Ratio
     // Color Reference:
@@ -1436,17 +2629,17 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     // - High (15-25%):        #137413 (Dark Green)
     // - Very High (>25%):     #1B5E20 (Dark Forest Green)
     const RATIO_THRESHOLDS = {
-      loss:       { min: -Infinity, max: 0,    color: '#e53935' },  // <0%: Red (Loss)
-      low:        { min: 0,         max: 5,    color: '#F9A825' },  // 0.1-4.9%: Muted Amber (Low)
-      acceptable: { min: 5,         max: 10,   color: '#61e529' },  // 5-9.9%: Light Green (Acceptable)
-      inline:     { min: 10,        max: 15,   color: '#24ae24' },  // 10-14.9%: Green (In line with AVG)
-      high:       { min: 15,        max: 25,   color: '#137413' },  // 15-25%: Dark Green (High)
-      veryhigh:   { min: 25,        max: Infinity, color: '#1B5E20' }  // >25%: Dark Forest Green (Very High)
+      loss: { min: -Infinity, max: 0, class: 'ratio-loss', color: '#e53935' },  // <0%: Red (Loss)
+      low: { min: 0, max: 5, class: 'ratio-low', color: '#F9A825' },  // 0-5%: Muted Amber (Low)
+      acceptable: { min: 5, max: 10, class: 'ratio-acceptable', color: '#61e529' },  // 5-10%: Light Green (Acceptable)
+      inline: { min: 10, max: 15, class: 'ratio-inline', color: '#24ae24' },  // 10-15%: Green (In line with AVG)
+      high: { min: 15, max: 25, class: 'ratio-high', color: '#137413' },  // 15-25%: Dark Green (High)
+      veryhigh: { min: 25, max: Infinity, class: 'ratio-veryhigh', color: '#1B5E20' }   // >25%: Dark Forest Green (Very High)
     };
 
     function getRatioColorAndText(bidSubmitted, baseRate, paTotal) {
       if (!bidSubmitted || !baseRate || baseRate === 0) {
-        return { text: '--', color: '#666' };
+        return { text: '--', color: '#666', class: '' };
       }
 
       const percentDiff = ((paTotal) / (baseRate + paTotal)) * 100;
@@ -1455,165 +2648,116 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
       // Use actual value (not absolute) to detect loss
       let color = '#ff9800'; // default
+      let cssClass = '';
       for (const [key, threshold] of Object.entries(RATIO_THRESHOLDS)) {
         if (percentDiff >= threshold.min && percentDiff < threshold.max) {
           color = threshold.color;
+          cssClass = threshold.class;
           break;
         }
       }
 
-      return { text: displayText, color: color };
+      return { text: displayText, color: color, class: cssClass };
     }
-
-    const ratioInfo = getRatioColorAndText(rateData.avrlRate, rateData.baseRate);
-
-    var ratio_div = document.createElement('div');
-    ratio_div.className = 'rate_item';
-
-    var span3 = document.createElement('span');
-    span3.className = "base-rate";
-    span3.textContent = 'Margin%:';
-    ratio_div.appendChild(span3);
-    var strong3 = document.createElement('strong');
-    strong3.textContent = ratioInfo.text;
-    strong3.className = "num";
-    strong3.classList.add('value_info');
-    strong3.style.color = ratioInfo.color;
-    ratio_div.appendChild(strong3);
-    fuel_base_container.appendChild(ratio_div);
 
     header_temp.appendChild(fuel_base_container);
 
     graphContainer.appendChild(header_temp);
-    // Add click listener for copy
-    setTimeout(() => {
-      const valDiv = document.getElementById('glass-rate-value');
-      if (valDiv) {
-        valDiv.addEventListener('click', () => {
-          const text = valDiv.textContent;
-          navigator.clipboard.writeText(text).then(() => {
-            // Use existing showToast if available, or fallback
-            if (typeof showToast === 'function') {
-              showToast(`Rate copied: ${text}`);
-            } else {
-              // Simple fallback toast
-              const t = document.createElement('div');
-              t.textContent = `Rate copied: ${text}`;
-              t.style.cssText = `position:fixed;bottom:20px;right:20px;background:#333;color:#fff;padding:10px 20px;border-radius:4px;z-index:999999;`;
-              document.body.appendChild(t);
-              setTimeout(() => t.remove(), 2000);
-            }
-          });
-        });
-      }
-    }, 0);
+
+    glassRateValueEl.addEventListener('click', () => {
+      const text = glassRateValueEl.textContent;
+      navigator.clipboard.writeText(text).then(() => {
+        if (typeof showToast === 'function') {
+          showToast(`Rate copied: ${text}`);
+        } else {
+          const t = document.createElement('div');
+          t.textContent = `Rate copied: ${text}`;
+          t.className = 'avrl-toast';
+          document.body.appendChild(t);
+          setTimeout(() => t.remove(), 2000);
+        }
+      });
+    });
 
     // Create range bar container and delegate rendering to createRangeBar
     const rangeBarContainer = document.createElement('div');
-    rangeBarContainer.style.cssText = `height:130px;position:relative;padding:10px 0 60px 0;margin-bottom:20px;overflow:visible;width:100%;cursor:pointer;zoom: 1.1;`;
+    rangeBarContainer.className = 'range-bar-container';
     graphContainer.appendChild(rangeBarContainer);
-    createRangeBar(rangeBarContainer, rateData, modalContent);
+
+    const getDisplayRateData = () => ({
+      ...getModeAdjustedRateData(rateData, originalRateMode, selectedRateMode),
+      wincacheWeekFilter: selectedWincacheWeekBucket
+    });
+
+    const renderHeaderAndGraphForMode = () => {
+      const displayRateData = getDisplayRateData();
+      glassRateValueEl.textContent = formatUSD(displayRateData.avrlRate);
+      bidTypeDisplayEl.textContent = `[${formatRateModeLabel(selectedRateMode)}]`;
+
+      Array.from(rateModeToggle.querySelectorAll('.avrl-rate-mode-btn')).forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.mode === selectedRateMode);
+      });
+
+      fuel_base_container.innerHTML = '';
+      fuel_base_container.appendChild(createStackItem('BASE:', formatUSD(displayRateData.baseRate)));
+      fuel_base_container.appendChild(createStackItem('FUEL:', formatUSD(rateData.fuel_rate)));
+      const ratioInfo = getRatioColorAndText(displayRateData.avrlRate, displayRateData.baseRate, rateData.paTotal);
+      fuel_base_container.appendChild(createStackItem('MARGIN %:', ratioInfo.text, ratioInfo.color));
+
+      rangeBarContainer.innerHTML = '';
+      createRangeBar(rangeBarContainer, displayRateData, modalContent);
+
+      rangeBarContainer.onmousemove = null;
+      rangeBarContainer.onmouseleave = null;
+    };
+
+    rateModeToggle.addEventListener('click', (event) => {
+      const btn = event.target.closest('.avrl-rate-mode-btn');
+      if (!btn) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const nextMode = btn.dataset.mode;
+      if (!nextMode || nextMode === selectedRateMode) return;
+      selectedRateMode = nextMode;
+      renderHeaderAndGraphForMode();
+    });
+
+    renderHeaderAndGraphForMode();
 
     // Bottom Info Block (DAT Details)
     // Extract values safely assuming they might be passed in rateData directly or nested
-    // User mentioned: datoriginname: respPkt['...']
-    // We'll assume rateData.respPkt exists OR these fields are merged into rateData.
-    // Let's try to access from rateData assuming flattened or check respPkt.
+    const fp = rateData.respPkt || rateData;
 
-    const fp = rateData.respPkt || rateData; // Fallback to rateData if flattened
-
-    // Helper to safe access
-    const getVal = (k) => fp[k] || rateData[k] || 'N/A';
+    // Helper to safe access (handles flat dot-keys and nested objects)
+    const getVal = (k) => {
+      if (!fp) return rateData[k];
+      if (fp[k] !== undefined) return fp[k];
+      // Try nested path
+      const nested = k.split('.').reduce((obj, key) => (obj && obj[key] !== undefined) ? obj[key] : undefined, fp);
+      if (nested !== undefined) return nested;
+      return rateData[k];
+    };
 
     // Specific keys from user request
-    const originName = fp['dat.rateview.escalation.origin.name'] || rateData.datoriginname || 'N/A';
-    const destName = fp['dat.rateview.escalation.destination.name'] || rateData.datdesname || 'N/A';
-    const originType = fp['dat.rateview.escalation.origin.type'] || rateData.datorigin || 'market_area';
-    const destType = fp['dat.rateview.escalation.destination.type'] || rateData.datdestination || 'market_area';
-    const timeframe = fp['dat.rateview.escalation.timeframe'] || rateData.dattimeframe || '15';
-
-    // const datInfo = document.createElement('div');
-    // datInfo.style.cssText = `
-    //   display: grid;
-    //   grid-template-columns: 1fr 1fr 1fr;
-    //   gap: 15px;
-    //   padding: 15px;
-    //   background: #fff;
-    //   border-radius: 6px;
-    //   font-fami
-    //   font-family: 'Consolas', 'Menlo', monospace;
-    //   font-size: 11px;
-    //   color: #555;
-    // `;
-
-    // datInfo.innerHTML = `
-    //   <div>
-    //     <div style="margin-bottom:4px;"><span style="font-weight:600; text-transform:uppercase;">ORIGIN-TYPE:</span> <strong>${originType}</strong></div>
-    //     <div style="margin-bottom:4px;"><span style="font-weight:600; text-transform:uppercase;">DEST-TYPE:</span> <strong>${destType}</strong></div>
-
-    //   </div>
-    //   <div>
-    //    <div><span style="font-weight:600; text-transform:uppercase;">ORIGIN-NAME:</span> <strong>${originName}</strong></div>
-    //     <div><span style="font-weight:600; text-transform:uppercase;">DEST-NAME:</span> <strong>${destName}</strong></div>
-    //   </div>
-    //   <div style="text-align:right;">
-    //      <div><span style="font-weight:600; text-transform:uppercase;">TIMEFRAME:</span> <strong>${timeframe}</strong> days</div>
-    //   </div>
-    // `;
-
+    const originName = getVal('dat.rateview.escalation.origin.name') || rateData.datoriginname || 'N/A';
+    const destName = getVal('dat.rateview.escalation.destination.name') || rateData.datdesname || 'N/A';
+    const originType = getVal('dat.rateview.escalation.origin.type') || rateData.datorigin || 'N/A';
+    const destType = getVal('dat.rateview.escalation.destination.type') || rateData.datdestination || 'N/A';
+    const timeframe = getVal('dat.rateview.escalation.timeframe') || rateData.dattimeframe || 'N/A';
 
     const datInfo = document.createElement('div');
-    datInfo.style.cssText = `
-      display: flex !important;
-      flex-wrap: wrap !important;
-      justify-content: flex-start !important;
-      gap: 10px 20px !important;
-      padding: 12px 15px !important;
-      background: #fff !important;
-      border-radius: 6px !important;
-      font-family: 'Consolas', 'Menlo', monospace !important;
-      color: #555 !important;
-      width: 100% !important;
-      box-sizing: border-box !important;
-    `;
+    datInfo.className = 'avrl-dat-info';
 
-    // Calculate total content length to determine font size
-    const allValues = [originType, originName, destType, destName, timeframe];
-    const totalLength = allValues.join('').length;
-
-    // Dynamic font size based on content length (less aggressive since we allow wrapping)
-    let baseFontSize = 13;
-    if (totalLength > 100) baseFontSize = 12;
-    if (totalLength > 140) baseFontSize = 11;
-
-    // Create individual items with label: value on same line
     const createDatItem = (label, value) => {
       const item = document.createElement('div');
       item.title = `${label} ${value}`; // Full text on hover
-      item.style.cssText = `
-        display: flex !important;
-        align-items: center !important;
-        gap: 4px !important;
-        white-space: nowrap !important;
-      `;
-
+      item.className = 'avrl-dat-item';
       const labelSpan = document.createElement('span');
       labelSpan.textContent = label;
-      labelSpan.style.cssText = `
-        font-size: ${baseFontSize - 1}px !important;
-        font-weight: 600 !important;
-        text-transform: uppercase !important;
-        color: #666 !important;
-      `;
-
+      labelSpan.className = 'avrl-dat-label';
       const valueStrong = document.createElement('strong');
       valueStrong.textContent = value;
-      valueStrong.style.cssText = `
-        font-size: ${baseFontSize}px !important;
-        font-weight: 700 !important;
-        color: #222 !important;
-      `;
-
+      valueStrong.className = 'avrl-dat-value';
       item.appendChild(labelSpan);
       item.appendChild(valueStrong);
       return item;
@@ -1624,114 +2768,91 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     datInfo.appendChild(createDatItem('DEST TYPE:', `${destType}`));
     datInfo.appendChild(createDatItem('DEST NAME:', destName));
     datInfo.appendChild(createDatItem('TIMEFRAME:', `${timeframe}`));
-
-
     graphContainer.appendChild(datInfo);
 
+    // Extract dynamic contribution data
+    const showData_raw = rateData.dat_contribution?.show_data || {};
 
-    // Add hover functionality for value indication
-    const hoverLine = document.createElement('div');
-    hoverLine.style.cssText = `
-      position: absolute;
-      bottom: ${22}px;
-      width: 2px;
-      background: transparent;
-      border-left: 2px dotted #666;
-      pointer-events: none;
-      display: none;
-      z-index: 10;
-    `;
-    rangeBarContainer.appendChild(hoverLine);
+    // Values for legend and cards (with back compat fallback)
+    const contributionLow = graphData.dat_contribution_low?.value ?? (getVal('dat.rateview.yourRate.low_all_in_rate') || rateData.dat_contribution_low);
+    const contributionAvg = graphData.dat_contribution_avg?.value ?? (getVal('dat.rateview.yourRate.avg_all_in_rate') || rateData.dat_contribution_avg);
+    const contributionHigh = graphData.dat_contribution_high?.value ?? (getVal('dat.rateview.yourRate.high_all_in_rate') || rateData.dat_contribution_high);
 
-    const hoverValue = document.createElement('div');
-    hoverValue.style.cssText = `
-  position: absolute;
-  background: #045d69;
-  color: white;
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 14px;                 /* ⬅️ bigger value */
-  font-family: 'Consolas', 'Menlo', 'Courier New', monospace;
-  font-weight: 700;
-  white-space: nowrap;
-  pointer-events: none;
-  display: none;
-  z-index: 11;
-  transform: translate(-50%, -100%); /* ⬅️ stick close above cursor */
-`;
+    const tempContribAvg = contributionAvg;
 
-    rangeBarContainer.appendChild(hoverValue);
+    // DAT Contribution Info Card (show_data) - AT THE BOTTOM
+    if (rateData.dat_contribution?.show_data || !isMissingContributionValue(tempContribAvg)) {
+      const contributionInfo = document.createElement('div');
+      contributionInfo.className = 'avrl-contribution-info';
 
-    // Recalculate range values for hover
-    const datLow = +rateData.datLow || 0;
-    const datHigh = +rateData.datHigh || 0;
-    const datRate = +rateData.datRate || 0;
-    const baseRate = +rateData.baseRate || 0;
-    const avrlRate = +rateData.avrlRate || 0;
-    const bidSub = rateData.avrlRate != null ? +rateData.avrlRate : null;
+      const createContribItem = (label, value, description) => {
+        const item = document.createElement('div');
+        item.className = 'avrl-contribution-item';
+        if (description) item.setAttribute('title', description);
+        const l = document.createElement('span');
+        l.textContent = label;
+        l.className = 'avrl-contribution-label';
+        const v = document.createElement('strong');
+        v.textContent = value;
+        v.className = 'avrl-contribution-value';
+        item.appendChild(l);
+        item.appendChild(v);
+        return item;
+      };
 
-    const vals = [datLow, datRate, datHigh, baseRate, avrlRate];
-    if (bidSub != null) vals.push(bidSub);
-    const vmin = Math.min(...vals);
-    const vmax = Math.max(...vals);
-    const spread = Math.max(100, vmax - vmin);
-    const padding = Math.ceil(spread * 0.4 / 25) * 25;
-    const minValue = Math.floor((vmin - padding) / 25) * 25;
-    const maxValue = Math.ceil((vmax + padding) / 25) * 25;
-    const range = Math.max(1, maxValue - minValue);
-    const HOVER_AXIS_Y = 22;
-    rangeBarContainer.addEventListener('mousemove', (e) => {
-      const rect = rangeBarContainer.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
+      if (rateData.dat_contribution?.show_data) {
+        Object.entries(rateData.dat_contribution.show_data).forEach(([key, data]) => {
+          if (isMissingContributionValue(data?.value)) return;
+          const normalizedKey = String(key || '').toLowerCase();
+          const normalizedLabel = String(data?.label || '').toLowerCase();
+          if (
+            normalizedKey.includes('count_ratio') ||
+            normalizedKey.includes('cost_ratio') ||
+            normalizedLabel.includes('count ratio') ||
+            normalizedLabel.includes('cost ratio')
+          ) {
+            return;
+          }
+          contributionInfo.appendChild(createContribItem(data.label.toUpperCase() + ':', data.value, data.description));
+        });
+      } else {
+        const tempReports = showData_raw.dat_yourrate_reports?.value ?? (getVal('dat.rateview.yourRate.reports') || rateData.dat_yourrate_reports);
+        const tempCountRatio = showData_raw.dat_yourrate_contribution_count_ratio?.value ?? (getVal('dat.rateview.yourRate.contribution_count_ratio') || rateData.dat_yourrate_contribution_count_ratio);
+        const tempCostRatio = showData_raw.dat_yourrate_contribution_cost_ratio?.value ?? (getVal('dat.rateview.yourRate.contribution_cost_ratio') || rateData.dat_yourrate_contribution_cost_ratio);
+        const tempCompanies = showData_raw.dat_yourrate_companies?.value ?? rateData.dat_yourrate_companies;
 
-      if (x < 0 || x > rect.width) return;
+        if (!isMissingContributionValue(tempReports)) contributionInfo.appendChild(createContribItem('DAT CONTRIBUTION REPORTS:', tempReports));
+        if (!isMissingContributionValue(tempCompanies)) contributionInfo.appendChild(createContribItem('DAT CONTRIBUTION COMPANIES:', tempCompanies));
+      }
 
-      const pct = (x / rect.width) * 100;
-      const value = minValue + (pct / 100) * range;
-
-      // vertical hover line: from axis up to cursor
-      hoverLine.style.left = `${pct}%`;
-      hoverLine.style.bottom = `${HOVER_AXIS_Y}px`;
-
-      hoverLine.style.height = `${rect.height - y - HOVER_AXIS_Y}px`;
-
-      hoverLine.style.display = 'block';
-
-      // value pill: very close above cursor
-      hoverValue.style.left = `${pct}%`;
-      hoverValue.style.top = `${y - 6}px`;   // ⬅️ reduced gap
-      hoverValue.textContent =
-        `$${Number(value).toLocaleString('en-US', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2
-        })}`;
-      hoverValue.style.display = 'block';
-    });
+      if (contributionInfo.children.length) {
+        if (contributionInfo.children.length <= 2) {
+          contributionInfo.classList.add('avrl-contribution-info-centered');
+        }
+        graphContainer.appendChild(contributionInfo);
+      }
+    }
 
 
-    rangeBarContainer.addEventListener('mouseleave', () => {
-      hoverLine.style.display = 'none';
-      hoverValue.style.display = 'none';
-    });
+
+
+
+
+
+
+
+
+    rangeBarContainer.onmousemove = null;
+    rangeBarContainer.onmouseleave = null;
 
 
     const legend = document.createElement('div');
-    legend.style.cssText = `
-      display: grid !important;
-      grid-template-columns: repeat(3, 1fr) !important;
-      grid-template-rows: repeat(2, auto) !important;
-      gap: 15px !important;
-      margin-top: 20px !important;
-    `;
+    legend.className = 'avrl-benchmark-panels';
 
     const legendItems = [
       { label: 'DAT Low', value: rateData.datLow, color: '#4caf50', desc: 'DAT Lower Limit' },
-
-      { label: 'DAT Average', value: rateData.datRate, color: '#00bcd4', desc: 'DAT Average' },
+      { label: 'DAT Rate', value: rateData.datRate, color: '#00bcd4', desc: 'DAT Rate' },
       { label: 'DAT High', value: rateData.datHigh, color: '#ff9800', desc: 'DAT Upper Limit' },
-
-
     ];
 
     // Add each premium augment to legend
@@ -1759,6 +2880,33 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         { label: 'Bid Sub', value: rateData.avrlRate, color: '#e91e63', desc: 'Bid Submission' }
       );
     }
+
+    // Add DAT Contribution rate fields to legend (represented on graph)
+    if (Object.keys(graphData).length > 0) {
+      Object.entries(graphData).forEach(([key, item]) => {
+        if (!isMissingContributionValue(item.value)) {
+          legendItems.push({
+            label: item.label,
+            value: item.value,
+            color: item.color,
+            desc: item.description || ''
+          });
+        }
+      });
+    } else if (!isMissingContributionValue(contributionAvg)) {
+      // Backwards compatibility
+      if (!isMissingContributionValue(contributionLow)) {
+          legendItems.push({ label: 'DAT Low [Your Rate]', value: contributionLow, color: '#66bb6a', desc: 'Your Rate Lower Limit' });
+      }
+      if (!isMissingContributionValue(contributionAvg)) {
+          legendItems.push({ label: 'DAT Rate [Your Rate]', value: contributionAvg, color: '#29b6f6', desc: 'Your Rate' });
+      }
+      if (!isMissingContributionValue(contributionHigh)) {
+          legendItems.push({ label: 'DAT High [Your Rate]', value: contributionHigh, color: '#ffa726', desc: 'Your Rate Upper Limit' });
+      }
+    }
+
+
 
     //     legendItems.forEach(function (item) {
     //       const itemDiv = document.createElement('div');
@@ -1798,131 +2946,94 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     //     });
 
 
-    legendItems.forEach(function (item) {
-      const itemDiv = document.createElement('div');
-
-      // ----- GRID PLACEMENT LOGIC -----
-      let gridPos = '';
-      switch (item.label) {
-        case 'DAT Low':
-          gridPos = 'grid-column: 1; grid-row: 1;';
-          break;
-        case 'DAT Average':
-          gridPos = 'grid-column: 2; grid-row: 1;';
-          break;
-        case 'DAT High':
-          gridPos = 'grid-column: 3; grid-row: 1;';
-          break;
-        case 'Base Rate':
-          gridPos = 'grid-column: 1; grid-row: 2;';
-          break;
-        case 'Total Premium Augments':
-          gridPos = 'grid-column: 2; grid-row: 2;';
-          break;
-        case 'Bid Sub':
-          gridPos = 'grid-column: 3; grid-row: 2;';
-          break;
-      }
-
-      itemDiv.style.cssText = `
-    display: flex !important;
-    align-items: center !important;
-    gap: 10px !important;
-    padding: 10px !important;
-    background: rgba(0, 188, 212, 0.05) !important;
-    border-radius: 6px !important;
-    ${gridPos}
-  `;
-
-      const colorBox = document.createElement('div');
-      colorBox.style.cssText = `
-    width: 30px !important;
-    height: 30px !important;
-    border-radius: 4px !important;
-    background: ${item.color} !important;
-    flex-shrink: 0 !important;
-  `;
-
-      const info = document.createElement('div');
-      info.style.cssText = 'flex: 1; min-width: 0;';
-      info.innerHTML = `
-    <strong style="display: block; font-size: 12px; color: #263238; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-      ${item.label}: $${Number(item.value).toLocaleString('en-US', {
+    const formatLegendValue = (item) => {
+      if (item.isCount || item.isRatio) return item.value;
+      return `$${Number(item.value).toLocaleString('en-US', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
-      })}
-    </strong>
-    <span style="font-size: 11px; color: #666;">${item.desc}</span>
-  `;
+      })}`;
+    };
 
-      itemDiv.appendChild(colorBox);
-      itemDiv.appendChild(info);
-      legend.appendChild(itemDiv);
+    const createBenchmarkRow = (item, shape) => {
+      const row = document.createElement('div');
+      row.className = 'avrl-benchmark-row';
+
+      const bullet = document.createElement('div');
+      bullet.className = 'avrl-benchmark-bullet';
+      bullet.style.background = item.color;
+      bullet.style.borderRadius = shape === 'circle' ? '50%' : '4px';
+
+      const content = document.createElement('div');
+      content.className = 'avrl-benchmark-row-content';
+      content.innerHTML = `
+        <strong>${formatLegendValue(item)}</strong>
+        <span>${item.desc}</span>
+      `;
+
+      row.appendChild(bullet);
+      row.appendChild(content);
+      return row;
+    };
+
+    const createBenchmarkPanel = (titleText, items, shape) => {
+      const panel = document.createElement('div');
+      panel.className = 'avrl-benchmark-panel';
+      const title = document.createElement('div');
+      title.className = 'avrl-benchmark-panel-title';
+      title.textContent = titleText;
+      panel.appendChild(title);
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'avrl-benchmark-empty';
+        empty.textContent = 'Not returned for this lane';
+        panel.appendChild(empty);
+        return panel;
+      }
+      items.forEach((item) => panel.appendChild(createBenchmarkRow(item, shape)));
+      return panel;
+    };
+
+    const marketItems = [];
+    const yourRateItems = [];
+    const componentItems = [];
+    const extraItems = [];
+
+    legendItems.forEach((item) => {
+      const normalizedLabel = (item.label || '').toLowerCase();
+      if (normalizedLabel === 'dat high') marketItems[0] = item;
+      else if (normalizedLabel === 'dat rate') marketItems[1] = item;
+      else if (normalizedLabel === 'dat low') marketItems[2] = item;
+      else if (normalizedLabel === 'dat high [your rate]') yourRateItems[0] = item;
+      else if (normalizedLabel === 'dat rate [your rate]') yourRateItems[1] = item;
+      else if (normalizedLabel === 'dat low [your rate]') yourRateItems[2] = item;
+      else if (normalizedLabel === 'bid sub') componentItems[0] = item;
+      else if (normalizedLabel === 'total premium augments' || normalizedLabel.includes('total premium')) componentItems[1] = item;
+      else if (normalizedLabel === 'base rate') componentItems[2] = item;
+      else extraItems.push(item);
     });
+
+    legend.appendChild(createBenchmarkPanel('Market Rate Benchmarks', marketItems.filter(Boolean), 'square'));
+    legend.appendChild(createBenchmarkPanel('Your Rate Benchmarks', yourRateItems.filter(Boolean), 'circle'));
+    legend.appendChild(createBenchmarkPanel('Rate Components', componentItems.filter(Boolean).concat(extraItems), 'square'));
 
     // Assemble modal
     modalContent.appendChild(closeBtn);
     modalContent.appendChild(header);
     modalContent.appendChild(graphContainer);
-    modalContent.appendChild(legend);
     modalOverlay.appendChild(modalContent);
 
     // Create tooltip container
     const rateTooltip = document.createElement('div');
     rateTooltip.id = 'rate-info-tooltip';
-    rateTooltip.style.cssText = `
-      position: fixed !important;
-      background: white !important;
-      color: #333 !important;
-      padding: 0 !important;
-      border-radius: 8px !important;
-      font-size: 12px !important;
-      pointer-events: none !important;
-      z-index: 2147483651 !important;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15), 0 2px 8px rgba(0, 0, 0, 0.1) !important;
-      opacity: 0 !important;
-      transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
-      border: 1px solid #e0e0e0 !important;
-      max-width: 400px !important;
-      font-family: 'Montserrat', Arial, sans-serif !important;
-      display: block !important;
-      visibility: visible !important;
-      min-height: 50px !important;
-      min-width: 100px !important;
-      overflow: hidden !important;
-    `;
 
     const rateTooltipTitle = document.createElement('div');
     rateTooltipTitle.id = 'rate-info-title';
-    rateTooltipTitle.style.cssText = `
-      font-weight: 600 !important;
-      margin-bottom: 0 !important;
-      font-size: 13px !important;
-      background: #045d69 !important;
-      color: white !important;
-      padding: 12px 16px !important;
-      border-radius: 8px 8px 0 0 !important;
-    `;
 
     const rateTooltipContent = document.createElement('div');
     rateTooltipContent.id = 'rate-info-content';
-    rateTooltipContent.style.cssText = `
-      color: #333 !important;
-      padding: 12px 16px !important;
-      background: white !important;
-    `;
 
     rateTooltip.appendChild(rateTooltipTitle);
     rateTooltip.appendChild(rateTooltipContent);
-
-    // Style for show class
-    const tooltipStyle = document.createElement('style');
-    tooltipStyle.textContent = `
-      #rate-info-tooltip.show {
-        opacity: 1 !important;
-      }
-    `;
-    document.head.appendChild(tooltipStyle);
 
     // Add to page
     document.body.appendChild(modalOverlay);
@@ -1933,12 +3044,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     // Close on ESC key
     const escHandler = function (e) {
       if (e.key === 'Escape') {
-        document.body.removeChild(modalOverlay);
-        document.removeEventListener('keydown', escHandler);
-        const tooltip = document.getElementById('avrl-guest-tooltip');
-        if (tooltip) tooltip.remove();
-        const rateTooltip = document.getElementById('rate-info-tooltip');
-        if (rateTooltip) rateTooltip.remove();
+        closeRateGraphModal();
       }
     };
     document.addEventListener('keydown', escHandler);
@@ -1946,12 +3052,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     // Close on overlay click
     modalOverlay.addEventListener('click', function (e) {
       if (e.target === modalOverlay) {
-        document.body.removeChild(modalOverlay);
-        document.removeEventListener('keydown', escHandler);
-        const tooltip = document.getElementById('avrl-guest-tooltip');
-        if (tooltip) tooltip.remove();
-        const rateTooltip = document.getElementById('rate-info-tooltip');
-        if (rateTooltip) rateTooltip.remove();
+        closeRateGraphModal();
       }
     });
 
@@ -1965,60 +3066,26 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     // Overlay
     const overlay = document.createElement('div');
     overlay.id = 'avrl-error-modal';
-    overlay.style.cssText = `
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.5);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 9999;
-    `;
+    overlay.className = 'avrl-error-modal-overlay';
 
     // Modal box
     const modal = document.createElement('div');
-    modal.style.cssText = `
-        background: #fff;
-        border-radius: 8px;
-        width: 420px;
-        max-width: 90%;
-        padding: 24px;
-        box-shadow: 0 10px 30px rgba(0,0,0,0.2);
-        text-align: center;
-        font-family: Arial, sans-serif;
-    `;
+    modal.className = 'avrl-error-modal';
 
     // Title
     const title = document.createElement('h3');
     title.textContent = 'Error';
-    title.style.cssText = `
-        margin: 0 0 12px;
-        color: #c62828;
-        font-size: 18px;
-    `;
+    title.className = 'avrl-error-modal-title';
 
     // Message
     const msg = document.createElement('p');
     msg.textContent = message;
-    msg.style.cssText = `
-        margin: 0 0 20px;
-        color: #333;
-        font-size: 14px;
-        line-height: 1.4;
-    `;
+    msg.className = 'avrl-error-modal-msg';
 
     // Close button
     const closeBtn = document.createElement('button');
     closeBtn.textContent = 'Close';
-    closeBtn.style.cssText = `
-        padding: 8px 16px;
-        background: #c62828;
-        color: #fff;
-        border: none;
-        border-radius: 4px;
-        cursor: pointer;
-        font-size: 14px;
-    `;
+    closeBtn.className = 'avrl-error-modal-btn';
 
     closeBtn.onclick = () => overlay.remove();
     overlay.onclick = (e) => {
@@ -2165,7 +3232,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         showToast(message, duration);
       } else if (event.data.action === 'set-iframe-width') {
         // Handle dynamic iframe width from config
-        // const width = event.data.width || '30%';
+        const width = event.data.width || '30%';
         const container = iframeContainer;
         if (container) {
           // container.style.setProperty('width', width, 'important');
@@ -2187,12 +3254,14 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       } else if (event.data.action === 'open-login-page') {
         // Send message to background script to open login page and store current tab ID
         const loginUrl = event.data.url || 'https://glass.1avrl.com/render_page_to_user';
-        chrome.runtime.sendMessage({
+        safeRuntimeSendMessage({
           action: 'open-login-page',
           url: loginUrl
-        }, (response) => {
+        }, (response, runtimeError) => {
           if (response && response.success) {
             console.log('[content.js] Login page opened, origin tab stored:', response.originTabId);
+          } else if (runtimeError) {
+            console.error('[content.js] Failed to open login page:', runtimeError.message || runtimeError);
           } else {
             console.error('[content.js] Failed to open login page');
           }
@@ -2238,7 +3307,6 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     // Create a hidden element to use as event bridge
     const testBridge = document.createElement('div');
     testBridge.id = '__avrl-glass-test-bridge__';
-    testBridge.style.display = 'none';
 
     // Append to body
     document.body.appendChild(testBridge);
@@ -2292,7 +3360,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
                   }
 
                   // Use background script to open login page and store current tab ID
-                  chrome.runtime.sendMessage({
+                  safeRuntimeSendMessage({
                     action: 'open-login-page',
                     url: 'https://glass.1avrl.com/render_page_to_user'
                   }, (response) => {
