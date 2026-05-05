@@ -59,7 +59,145 @@ async function makeApiRequest(apiRequest) {
     data
   };
 }
+
+let latestSelectedText = {
+  text: '',
+  url: '',
+  tabId: null,
+  windowId: null,
+  updatedAt: 0
+};
+
+function getFreshCachedSelection(maxAgeMs = 15 * 60 * 1000) {
+  if (!latestSelectedText.text) return null;
+  if (Date.now() - latestSelectedText.updatedAt > maxAgeMs) return null;
+  return latestSelectedText;
+}
+
+function storeSelectedText(text, sender) {
+  console.log(text,sender)
+  const trimmedText = String(text || '').trim();
+  if (!trimmedText) return;
+  latestSelectedText = {
+    text: trimmedText,
+    url: sender?.tab?.url || '',
+    tabId: sender?.tab?.id || null,
+    windowId: sender?.tab?.windowId || null,
+    updatedAt: Date.now()
+  };
+}
+
+function clearSelectionInOtherTabs(sourceTabId) {
+  if (!sourceTabId) return;
+
+  chrome.tabs.query({}, (tabs) => {
+    (tabs || [])
+      .filter((tab) => tab?.id && tab.id !== sourceTabId)
+      .forEach((tab) => {
+        chrome.tabs.sendMessage(tab.id, { action: 'clear-selection-direct' }, () => {
+          // Some tabs will not have our content script. Ignore those expected failures.
+          void chrome.runtime.lastError;
+        });
+      });
+  });
+}
+
+function clearSelectionInTab(tabId, callback) {
+  if (!tabId) {
+    if (callback) callback();
+    return;
+  }
+
+  chrome.tabs.sendMessage(tabId, { action: 'clear-selection-direct' }, () => {
+    if (callback) callback();
+  });
+}
+
+function clearSelectionInAllTabs(sendResponse) {
+  latestSelectedText = { text: '', url: '', tabId: null, windowId: null, updatedAt: 0 };
+
+  chrome.tabs.query({}, (tabs) => {
+    const targetTabs = (tabs || []).filter((tab) => tab?.id);
+    if (!targetTabs.length) {
+      sendResponse({ success: true, clearedTabs: 0 });
+      return;
+    }
+
+    let pending = targetTabs.length;
+    let clearedTabs = 0;
+
+    targetTabs.forEach((tab) => {
+      chrome.tabs.sendMessage(tab.id, { action: 'clear-selection-direct' }, () => {
+        if (!chrome.runtime.lastError) {
+          clearedTabs += 1;
+        }
+
+        pending -= 1;
+        if (pending === 0) {
+          sendResponse({ success: true, clearedTabs });
+        }
+      });
+    });
+  });
+}
+
+function getSelectedTextFromActiveTab(sendResponse) {
+  chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
+    const tab = tabs && tabs[0];
+    if (!tab?.id) {
+      const cached = getFreshCachedSelection();
+      sendResponse({ success: Boolean(cached), text: cached?.text || '' });
+      return;
+    }
+
+    chrome.tabs.sendMessage(tab.id, { action: 'get-selected-text-direct' }, (response) => {
+      const runtimeError = chrome.runtime.lastError;
+      const selectedText = String(response?.text || '').trim();
+      if (!runtimeError && selectedText) {
+        latestSelectedText = {
+          text: selectedText,
+          url: tab.url || '',
+          tabId: tab.id,
+          windowId: tab.windowId,
+          updatedAt: Date.now()
+        };
+        sendResponse({ success: true, text: selectedText, source: 'active-tab' });
+        return;
+      }
+
+      const cached = getFreshCachedSelection();
+      sendResponse({
+        success: Boolean(cached),
+        text: cached?.text || '',
+        source: cached ? 'cached-selection' : 'none',
+        error: runtimeError?.message || ''
+      });
+    });
+  });
+}
+
+function clearSelectionFromActiveTab(sendResponse) {
+  clearSelectionInAllTabs(sendResponse);
+}
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'avrl.selection.update') {
+    storeSelectedText(request.text, sender);
+    clearSelectionInOtherTabs(sender?.tab?.id);
+    sendResponse({ success: true });
+    return false;
+  }
+
+  if (request.action === 'get-selected-text-from-active-tab') {
+    getSelectedTextFromActiveTab(sendResponse);
+    return true;
+  }
+
+  if (request.action === 'clear-selection-from-active-tab') {
+    clearSelectionFromActiveTab(sendResponse);
+    return true;
+  }
+
   if (request.action === 'api.fetch') {
     makeApiRequest(request.apiRequest)
       .then(sendResponse)
@@ -124,4 +262,3 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true; // Keep message channel open for async response
   }
 });
-

@@ -30,7 +30,13 @@
       "matches": ["<all_urls>"],
       "js": ["content/content.js"],
       "css": ["content/styles.css"],
-      "run_at": "document_end"
+      "exclude_matches": [
+        "file:///*/chrome-extension/template/*",
+        "file:///*/chrome-extension/content/*",
+        "https://glass.1avrl.com/glass_template*"
+      ],
+      "run_at": "document_end",
+      "all_frames": true
     }
   ],
   "web_accessible_resources": [

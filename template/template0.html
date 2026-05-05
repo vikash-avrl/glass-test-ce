@@ -35,6 +35,31 @@
             transition: background 0.3s ease;
         }
 
+        body,
+        #avrl-glass-container,
+        #avrl-glass-container * {
+            -webkit-user-select: text;
+            user-select: text;
+        }
+
+        button,
+        select,
+        option,
+        input[type="range"],
+        .graph-zoom-icon,
+        .searchable-select-option,
+        #show-more-toggle,
+        #form-show-more-toggle {
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        input,
+        textarea {
+            -webkit-user-select: text;
+            user-select: text;
+        }
+
         #avrl-glass-container {
             height: 100vh;
             width: 100%;
@@ -4244,6 +4269,7 @@
         var selectedTextFiller = (function () {
             let currentInput = null;
             let waitingForText = false;
+            let suppressNextFocusRequest = false;
 
             function sanitizeText(text) {
                 if (!text) return '';
@@ -4251,6 +4277,38 @@
                 text = text.replace(/[^\w\s.,\-()]+$/g, '');
                 text = text.trim();
                 return text;
+            }
+
+            function getFillableInputs() {
+                return Array.from(document.querySelectorAll('input[type="text"], input[type="number"], textarea'))
+                    .filter(function (input) {
+                        if (input.disabled || input.readOnly || input.type === 'hidden') return false;
+                        const rect = input.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0;
+                    });
+            }
+
+            function focusNextInput(inputElement) {
+                const inputs = getFillableInputs();
+                const currentIndex = inputs.indexOf(inputElement);
+                if (currentIndex < 0 || currentIndex >= inputs.length - 1) return;
+
+                suppressNextFocusRequest = true;
+                setTimeout(function () {
+                    inputs[currentIndex + 1].focus();
+                }, 150);
+            }
+
+            function normalizeAutofilledValueBeforeAdvancing(inputElement) {
+                setTimeout(function () {
+                    if (inputElement.getAttribute('data-datetime') === 'true' &&
+                        typeof inputElement.parseDateFn === 'function') {
+                        inputElement.parseDateFn(inputElement);
+                    } else if (typeof inputElement.avrlNormalizeAutofillValue === 'function') {
+                        inputElement.avrlNormalizeAutofillValue();
+                    }
+                    focusNextInput(inputElement);
+                }, 80);
             }
 
 
@@ -4262,6 +4320,18 @@
                     if (text && text.length > 0) {
                         const sanitizedText = sanitizeText(text);
                         if (sanitizedText) {
+                            if (currentInput.dataset.dimensionField === 'true' &&
+                                typeof window.avrlApplyDimensionText === 'function' &&
+                                window.avrlApplyDimensionText(sanitizedText, currentInput)) {
+                                window.parent.postMessage({
+                                    source: 'avrl-glass-client',
+                                    action: 'clear-selection'
+                                }, '*');
+                                focusNextInput(currentInput);
+                                waitingForText = false;
+                                currentInput = null;
+                                return;
+                            }
                             currentInput.value = sanitizedText;
                             currentInput.dispatchEvent(new Event('input', { bubbles: true }));
                             currentInput.dispatchEvent(new Event('change', { bubbles: true }));
@@ -4269,6 +4339,12 @@
                                 source: 'avrl-glass-client',
                                 action: 'clear-selection'
                             }, '*');
+                            if (currentInput.classList.contains('searchable-select-input')) {
+                                waitingForText = false;
+                                currentInput = null;
+                                return;
+                            }
+                            normalizeAutofilledValueBeforeAdvancing(currentInput);
                         }
                     }
                     waitingForText = false;
@@ -4277,7 +4353,13 @@
             });
 
             function enableForInput(inputElement) {
+                if (inputElement.dataset.selectedTextFillerEnabled === 'true') return;
+                inputElement.dataset.selectedTextFillerEnabled = 'true';
                 inputElement.addEventListener('focus', function () {
+                    if (suppressNextFocusRequest) {
+                        suppressNextFocusRequest = false;
+                        return;
+                    }
                     currentInput = this;
                     waitingForText = true;
                     window.parent.postMessage({
@@ -4288,12 +4370,64 @@
             }
 
             function enableForAllInputs() {
-                document.querySelectorAll('input[type="text"], input[type="number"], textarea').forEach(enableForInput);
+                document
+                    .querySelectorAll('input[type="text"], input[type="number"], textarea')
+                    .forEach(enableForInput);
             }
 
             return {
                 enableForAllInputs: enableForAllInputs
             };
+        })();
+
+        (function clearHostSelectionWhenPopupTextIsSelected() {
+            let clearTimer = null;
+            let selectionStartedInGlass = false;
+
+            function postClearSelection() {
+                clearTimeout(clearTimer);
+                clearTimer = setTimeout(function () {
+                    window.parent.postMessage({
+                        source: 'avrl-glass-client',
+                        action: 'clear-selection'
+                    }, '*');
+                }, 50);
+            }
+
+            function getPopupSelectionText() {
+                const selectionText = window.getSelection ? window.getSelection().toString().trim() : '';
+                if (selectionText) return selectionText;
+
+                const activeElement = document.activeElement;
+                if (!activeElement || !['INPUT', 'TEXTAREA'].includes(activeElement.tagName)) return '';
+
+                const start = activeElement.selectionStart;
+                const end = activeElement.selectionEnd;
+                if (typeof start !== 'number' || typeof end !== 'number' || end <= start) return '';
+                return String(activeElement.value || '').slice(start, end).trim();
+            }
+
+            function clearHostSelectionIfPopupHasSelection() {
+                if (selectionStartedInGlass && getPopupSelectionText()) {
+                    postClearSelection();
+                }
+                selectionStartedInGlass = false;
+            }
+
+            document.addEventListener('mousedown', function () {
+                selectionStartedInGlass = true;
+            }, true);
+            document.addEventListener('touchstart', function () {
+                selectionStartedInGlass = true;
+            }, true);
+            document.addEventListener('mouseup', clearHostSelectionIfPopupHasSelection, true);
+            document.addEventListener('touchend', clearHostSelectionIfPopupHasSelection, true);
+            document.addEventListener('keyup', function (event) {
+                if (event.key === 'Shift' || event.shiftKey || event.ctrlKey || event.metaKey) {
+                    selectionStartedInGlass = true;
+                    clearHostSelectionIfPopupHasSelection();
+                }
+            }, true);
         })();
 
         // Rate Graph Visualization
@@ -4309,6 +4443,30 @@
                 return premiumColors[index % premiumColors.length];
             }
 
+            function ensureMiniMarkerTooltip(containerElement) {
+                let tooltip = document.body.querySelector('.mini-marker-tooltip');
+                if (!tooltip) {
+                    tooltip = document.createElement('div');
+                    tooltip.className = 'mini-marker-tooltip';
+                    document.body.appendChild(tooltip);
+                }
+                return tooltip;
+            }
+
+            function showMiniMarkerTooltip(containerElement, anchorElement, text) {
+                const tooltip = ensureMiniMarkerTooltip(containerElement);
+                const anchorRect = anchorElement.getBoundingClientRect();
+                tooltip.textContent = text;
+                tooltip.style.left = `${anchorRect.left + (anchorRect.width / 2)}px`;
+                tooltip.style.top = `${Math.max(8, anchorRect.top - 34)}px`;
+                tooltip.style.display = 'block';
+            }
+
+            function hideMiniMarkerTooltip(containerElement) {
+                const tooltip = document.body.querySelector('.mini-marker-tooltip');
+                if (tooltip) tooltip.style.display = 'none';
+            }
+
             function getNiceAxisStep(rawStep) {
                 if (!Number.isFinite(rawStep) || rawStep <= 0) return 100;
                 const exponent = Math.pow(10, Math.floor(Math.log10(rawStep)));
@@ -4322,13 +4480,13 @@
 
             function getAxisStepCandidates(rawStep) {
                 const niceStep = getNiceAxisStep(rawStep);
-                const baseSteps = [25, 50, 100, 250, 500, 1000, 2000, 5000, 10000];
+                const baseSteps = [50, 100, 250, 500, 1000, 2000, 5000, 10000];
                 const candidates = new Set(baseSteps);
                 candidates.add(niceStep);
                 candidates.add(getNiceAxisStep(niceStep * 2));
                 candidates.add(getNiceAxisStep(niceStep / 2));
                 return Array.from(candidates)
-                    .filter((step) => Number.isFinite(step) && step > 0)
+                    .filter((step) => Number.isFinite(step) && step >= 50)
                     .sort((a, b) => a - b);
             }
 
@@ -4392,8 +4550,9 @@
                 const labelStep = bestScale.labelStep;
                 const labelCount = bestScale.labelCount;
                 const range = Math.max(1, axisMax - axisMin);
-                const minorStep = bestScale.pxPerMajor >= bestScale.requiredPx * 1.35
-                    ? (labelStep >= 500 ? labelStep / 5 : labelStep / 2)
+                const candidateMinorStep = labelStep >= 500 ? labelStep / 5 : labelStep / 2;
+                const minorStep = bestScale.pxPerMajor >= bestScale.requiredPx * 1.35 && candidateMinorStep >= 50
+                    ? candidateMinorStep
                     : null;
 
                 return {
@@ -4432,8 +4591,9 @@
                 const datHigh = rateData.datHigh || 0;
                 const datRate = rateData.datRate || 0;
                 const baseRate = rateData.baseRate || 0;
-                const avrlRate = rateData.avrlRate || 0;
                 const bidSub = bidSubValue !== null ? bidSubValue : rateData.bidSub || null;
+                const paTotal = +rateData.paTotal || 0;
+                const compositionEnd = baseRate + Math.max(0, paTotal);
 
                 if (datLow === 0 && datHigh === 0 && !bidSub) return;
 
@@ -4442,8 +4602,8 @@
                     minValue = start;
                     maxValue = end;
                 } else {
-                    const values = [datLow, datHigh, datRate, baseRate, avrlRate];
-                    const compositionFloor = Math.max(0, baseRate - (+rateData.paTotal || 0));
+                    const values = [datLow, datHigh, datRate, baseRate, compositionEnd];
+                    const compositionFloor = Math.max(0, baseRate - paTotal);
                     if (Number.isFinite(compositionFloor) && compositionFloor > 0) {
                         values.push(compositionFloor);
                     }
@@ -4555,12 +4715,12 @@
     position:absolute;bottom:30px;height:10px;
     background:#eee;overflow:hidden;z-index:2;
     border-radius:0;
-    width:${((avrlRate - minValue) / range) * 100}%;
+    width:${((compositionEnd - minValue) / range) * 100}%;
     left:0;
   `;
 
                 const baseSeg = document.createElement('div');
-                const baseWidthPercent = ((baseRate - minValue) / (avrlRate - minValue)) * 100;
+                const baseWidthPercent = ((baseRate - minValue) / Math.max(1, (compositionEnd - minValue))) * 100;
                 baseSeg.style.cssText = `
     position:absolute;top:0;bottom:0;left:0;
     width:${baseWidthPercent}%;
@@ -4574,7 +4734,7 @@
                 stackedBar.appendChild(baseSeg);
 
                 const premiumSeg = document.createElement('div');
-                const premiumWidthPercent = (rateData.paTotal / (avrlRate - minValue)) * 100;
+                const premiumWidthPercent = (paTotal / Math.max(1, (compositionEnd - minValue))) * 100;
                 premiumSeg.style.cssText = `
     position:absolute;top:0;bottom:0;
     left:${baseWidthPercent}%;
@@ -4616,7 +4776,7 @@
                     const pct = ((m.value - minValue) / range) * 100;
                     const line = document.createElement('div');
                     line.style.cssText = `
-      position:absolute;left:${pct}%;bottom:12px;width:1px;height:45px;
+      position:absolute;left:${pct}%;bottom:12px;width:1px;height:34px;
       background:${m.color};transform:translateX(-50%);z-index:3;
     `;
                     const pill = document.createElement('div');
@@ -4628,12 +4788,10 @@
                     pill.removeAttribute('title');
                     pill.dataset.tooltip = tooltipText;
                     pill.style.cssText = `
-      position:absolute;left:${pct}%;bottom:52px;transform:translateX(-50%);
+      position:absolute;left:${pct}%;bottom:44px;transform:translateX(-50%);
       background:#fff;border:1px solid ${m.color};color:${m.color};
       border-radius:4px;padding:1px ${m.labels.length > 1 ? '7px' : '5px'};font-size:${m.labels.length > 1 ? '8px' : '9px'};font-weight:600;z-index:3;
     `;
-                    pill.addEventListener('mouseenter', (event) => showTooltip(event, displayLabel, Number(m.value)));
-                    pill.addEventListener('mouseleave', hideTooltip);
                     containerElement.appendChild(line);
                     containerElement.appendChild(pill);
                     datBadgeEntries.push({ pill: pill, line: line, anchorPct: pct });
@@ -4657,17 +4815,15 @@
     ${markerCommonCSS}
     bottom:12px;
     width:2px;
-    height:53px;
+    height:42px;
     background:#e91e63;
   `;
                 bidMarkerPill.style.cssText = `
     ${markerCommonCSS}
-    bottom:67px;
+    bottom:56px;
     background:#fff;border:1px solid #e91e63;color:#e91e63;
     border-radius:4px;padding:1px 5px;font-size:9px;font-weight:600;
   `;
-                bidMarkerPill.addEventListener('mouseenter', (event) => showTooltip(event, 'Bid Sub', Number(bidSub)));
-                bidMarkerPill.addEventListener('mouseleave', hideTooltip);
                 containerElement.appendChild(bidMarkerLine);
                 containerElement.appendChild(bidMarkerPill);
 
@@ -5215,13 +5371,19 @@
                     });
                     const content = baseRateSection[2];
                     const resetRegex =
-                        /Base rate reset by ([^:]+):(\d+).*?from ([\d.]+) to ([\d.]+)/g;
+                        /Base rate reset by\s+([^;]*?)\s+from\s+([\d.]+)\s+to\s+([\d.]+)/g;
                     let resetMatch;
                     while ((resetMatch = resetRegex.exec(content)) !== null) {
-                        const transformer = resetMatch[1].trim();
-                        const code = resetMatch[2].trim();
-                        const from = parseFloat(resetMatch[3]);
-                        const to = parseFloat(resetMatch[4]);
+                        const resetDescriptor = resetMatch[1].trim();
+                        const descriptorParts = resetDescriptor.split(':');
+                        const leftPart = (descriptorParts[0] || '').trim();
+                        const rightPart = descriptorParts.slice(1).join(':').trim();
+                        const leftCodeMatch = leftPart.match(/^\d+$/);
+                        const rightCodeMatch = rightPart.match(/^(\d+)\b/);
+                        const code = leftCodeMatch ? leftPart : (rightCodeMatch ? rightCodeMatch[1] : leftPart);
+                        const transformer = leftCodeMatch ? rightPart : leftPart;
+                        const from = parseFloat(resetMatch[2]);
+                        const to = parseFloat(resetMatch[3]);
                         const diff = +(to - from).toFixed(2);
                         baseRateTransformations.push({
                             label: `${code}: ${transformer}`,
@@ -5316,7 +5478,7 @@
                     {
                         "api_key": "delivery_date_time",
                         "id": "drop_date",
-                        "label": "Drop Date",
+                        "label": "Delivery Date",
                         "required": true,
                         "type": "datetime-local"
                     },
@@ -5365,6 +5527,88 @@
                         "required": true,
                         "type": "text",
                         "attribute_number": true
+                    }
+                    
+                ],
+                "hidden_fields": [  {
+                        "api_key": "distance_mi",
+                        "default": 0,
+                        "id": "distance",
+                        "label": "Distance (miles)",
+                        "hidden": false,
+                        "placeholder": "0",
+                        "required": true,
+                        "type": "text",
+                        "attribute_number": true
+                    }],
+                "show_more_fields": [
+
+                 {
+                        "api_key": "gpkey.int.0",
+                        "default": 0,
+                        "id": "pallets",
+                        "label": "Pallets",
+                        "placeholder": "0",
+                        "required": false,
+                        "type": "integer",
+                        "attribute_number": true
+                    },
+                    {
+                        "api_key": "gpkey.int.1",
+                        "default": 0,
+                        "id": "length",
+                        "label": "Length",
+                        "placeholder": "0",
+                        "required": false,
+                        "type": "dimension",
+                        "attribute_number": true
+                    },
+                    {
+                        "api_key": "gpkey.int.2",
+                        "default": 0,
+                        "id": "width",
+                        "label": "Width",
+                        "placeholder": "0",
+                        "required": false,
+                        "type": "dimension",
+                        "attribute_number": true
+                    },
+                    {
+                        "api_key": "gpkey.int.3",
+                        "default": 0,
+                        "id": "height",
+                        "label": "Height",
+                        "placeholder": "0",
+                        "required": false,
+                        "type": "dimension",
+                        "attribute_number": true
+                    },
+                    {
+                        "api_key": "gpkey.str.0",
+                        "default": "",
+                        "id": "tms_comments_text",
+                        "label": "TMS Comments Text",
+                        "placeholder": "TMS Comments Text",
+                        "required": false,
+                        "type": "text"
+                    },
+                    {
+                        "api_key": "gpkey.str.1",
+                        "default": "",
+                        "id": "services_text",
+                        "label": "Services Text",
+                        "placeholder": "Services Text",
+                        "required": false,
+                        "type": "text"
+                    },
+                    {
+                        "api_key": "gpkey.str.2",
+                        "default": "",
+                        "id": "equipment_type_text",
+                        "label": "Equipment Type Text",
+                        "placeholder": "Equipment Type Text",
+                        "required": false,
+                        "type": "text"
                     },
                     {
                         "api_key": "accessorials",
@@ -5395,20 +5639,7 @@
                         ],
                         "required": false,
                         "type": "multiselect"
-                    }
-                ],
-                "hidden_fields": [  {
-                        "api_key": "distance_mi",
-                        "default": 0,
-                        "id": "distance",
-                        "label": "Distance (miles)",
-                        "hidden": false,
-                        "placeholder": "0",
-                        "required": true,
-                        "type": "text",
-                        "attribute_number": true
-                    }],
-                "show_more_fields": [
+                    },
                     {
                         "api_key": "commodity",
                         "default": "",
@@ -5494,6 +5725,14 @@
             };
             let currentAccount = null;
             let avrls_creds = null;
+            let generatedLoadId = '';
+
+            function getGeneratedLoadId() {
+                if (!generatedLoadId) {
+                    generatedLoadId = `${window.logged_in_consumer}_${Math.floor(Date.now() * 1000 + (performance.now() % 1) * 1000)}`;
+                }
+                return generatedLoadId;
+            }
 
             function renderStateOptions(countryCode, selectedState = null) {
                 const stateSelect = document.getElementById('modal-state');
@@ -5502,7 +5741,7 @@
                 let regions = [];
                 if (countryCode === 'US' || countryCode === 'USA') { // Handle both codes
                     regions = [...COUNTRY_REGION_MAP.USA.states, ...COUNTRY_REGION_MAP.USA.territories];
-                } else if (countryCode === 'CA' || countryCode === 'Canada') {
+                } else if (countryCode === 'CA' || countryCode === 'CAN' || countryCode === 'Canada') {
                     regions = [...COUNTRY_REGION_MAP.CANADA.provinces, ...COUNTRY_REGION_MAP.CANADA.territories];
                 }
 
@@ -5518,8 +5757,128 @@
                 }
             }
 
+            function normalizeCountryCode(country) {
+                const normalized = String(country || '').trim().toUpperCase();
+                if (normalized === 'CAN' || normalized === 'CA' || normalized === 'CANADA') return 'CA';
+                if (normalized === 'USA' || normalized === 'US' || normalized === 'UNITED STATES') return 'US';
+                return 'US';
+            }
+
+            function inferCountryFromPostalCode(postalCode) {
+                const value = String(postalCode || '').trim();
+                if (/^[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d$/.test(value)) return 'CA';
+                if (/^\d{5}$/.test(value)) return 'US';
+                return '';
+            }
+
+            function sanitizePostalCodeInput(input) {
+                const value = String(input || '').trim();
+                if (!value) return '';
+
+                if (/^\d/.test(value)) {
+                    return value.replace(/\D/g, '').slice(0, 5);
+                }
+
+                return value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+            }
+
+            function normalizePostalCode(input) {
+                const value = String(input || '').trim();
+                const usMatch = value.match(/^(\d{5})/);
+                if (usMatch) return usMatch[1];
+
+                const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                const caMatch = cleaned.match(/^([A-Z]\d[A-Z]\d[A-Z]\d)/);
+                if (caMatch) return caMatch[1];
+
+                return sanitizePostalCodeInput(value) || null;
+            }
+
+            function applyPostalCodeSanitization(inputElement) {
+                if (!inputElement) return '';
+                const sanitizedValue = sanitizePostalCodeInput(inputElement.value);
+                if (inputElement.value !== sanitizedValue) {
+                    inputElement.value = sanitizedValue;
+                }
+                return sanitizedValue;
+            }
+
+            function updateStopLocationText(index) {
+                const stop = stops[index];
+                const locationTextSpan = document.getElementById('stop-location-text-' + index);
+                if (!locationTextSpan || !stop) return;
+
+                const parts = [];
+                if (stop.city) parts.push(stop.city);
+                if (stop.state) parts.push(stop.state);
+                if ((stop.city || stop.state) && stop.country) parts.push(stop.country);
+
+                const locationTextDiv = locationTextSpan.parentElement;
+                if (stop.city || stop.state) {
+                    locationTextSpan.textContent = parts.join(', ');
+                    if (locationTextDiv) {
+                        locationTextDiv.style.display = 'block';
+                        locationTextDiv.classList.remove('placeholder');
+                    }
+                } else {
+                    locationTextSpan.textContent = 'Enter ZIP & fetch';
+                    if (locationTextDiv) {
+                        locationTextDiv.classList.add('placeholder');
+                    }
+                }
+            }
+
+            function clearStopLocationForZipChange(index, postalCode) {
+                const stop = stops[index];
+                if (!stop) return;
+                stop.city = '';
+                stop.state = '';
+                stop.country = inferCountryFromPostalCode(postalCode) || 'US';
+                updateStopLocationText(index);
+            }
+
+            function isValidPostalCode(postalCode) {
+                const normalizedPostalCode = normalizePostalCode(postalCode);
+                if (!normalizedPostalCode) return false;
+                return /^\d{5}$/.test(normalizedPostalCode) || /^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(normalizedPostalCode);
+            }
+
+            function scheduleStopZipFetch(index, options) {
+                const stop = stops[index];
+                if (!stop) return;
+                const config = options || {};
+                const zipInput = document.getElementById('stop-zip-' + index);
+                const normalizedZip = normalizePostalCode(zipInput ? zipInput.value : stop.zip);
+
+                if (!normalizedZip || !isValidPostalCode(normalizedZip)) return;
+                if (zipInput && zipInput.value !== normalizedZip) zipInput.value = normalizedZip;
+                stop.zip = normalizedZip;
+
+                clearTimeout(stop._zipFetchTimer);
+                const delayMs = config.immediate ? 0 : 250;
+                stop._zipFetchTimer = setTimeout(function () {
+                    window.fetchStopFromZip(index, function () { }, normalizedZip);
+                }, delayMs);
+            }
+
             document.getElementById('modal-country').addEventListener('change', function () {
                 renderStateOptions(this.value);
+            });
+
+            document.getElementById('modal-zip').addEventListener('input', function () {
+                const sanitizedZip = applyPostalCodeSanitization(this);
+                document.getElementById('modal-city').value = '';
+                document.getElementById('modal-state').value = '';
+                ['modal-city', 'modal-state'].forEach(function (id) {
+                    const input = document.getElementById(id);
+                    if (input) input.closest('.input-field').classList.remove('has-value');
+                });
+                const inferredCountry = inferCountryFromPostalCode(sanitizedZip);
+                if (inferredCountry) {
+                    const countrySelect = document.getElementById('modal-country');
+                    countrySelect.value = inferredCountry;
+                    renderStateOptions(inferredCountry);
+                }
             });
 
             let currentLocationEditStopIndex = null;
@@ -5654,12 +6013,14 @@
                 if (currentLocationEditStopIndex === null) return;
                 const city = document.getElementById('modal-city').value.trim();
                 const state = document.getElementById('modal-state').value.trim().toUpperCase();
-                const zip = document.getElementById('modal-zip').value.trim();
+                const zipInput = document.getElementById('modal-zip');
+                const zip = normalizePostalCode(zipInput.value);
                 const country = document.getElementById('modal-country').value;
                 if (!city || !state || !zip) {
                     showToast('Please fill all fields', 2000);
                     return;
                 }
+                zipInput.value = zip;
                 stops[currentLocationEditStopIndex].city = city;
                 stops[currentLocationEditStopIndex].state = state;
                 stops[currentLocationEditStopIndex].zip = zip;
@@ -5677,10 +6038,20 @@
             }
 
             function fetchFromZip() {
-                const zip = document.getElementById('modal-zip').value.trim();
+                const modalZipInput = document.getElementById('modal-zip');
+                const zip = normalizePostalCode(modalZipInput.value);
                 if (!zip) {
                     showToast('Please enter ZIP code', 2000);
                     return;
+                }
+                modalZipInput.value = zip;
+                document.getElementById('modal-city').value = '';
+                document.getElementById('modal-state').value = '';
+                const inferredCountry = inferCountryFromPostalCode(zip);
+                const countrySelectBeforeFetch = document.getElementById('modal-country');
+                if (inferredCountry) {
+                    countrySelectBeforeFetch.value = inferredCountry;
+                    renderStateOptions(inferredCountry);
                 }
                 showLoading();
                 requestApiFromExtension({
@@ -5699,15 +6070,11 @@
                     const response = bridgeResponse.data;
                     if (response.status === 'ok') {
                         document.getElementById('modal-city').value = response.city || '';
-                        document.getElementById('modal-state').value = response.state || '';
                         const countrySelect = document.getElementById('modal-country');
-                        if (response.country === 'USA') {
-                            countrySelect.value = 'US';
-                        } else if (response.country === 'Canada') {
-                            countrySelect.value = 'CA';
-                        } else {
-                            countrySelect.value = 'US';
-                        }
+                        const countryCode = normalizeCountryCode(response.country);
+                        countrySelect.value = countryCode;
+                        renderStateOptions(countryCode, response.state || '');
+                        document.getElementById('modal-state').value = response.state || '';
                         ['modal-city', 'modal-state'].forEach(function (id) {
                             const input = document.getElementById(id);
                             if (input && input.value) {
@@ -5810,6 +6177,7 @@
                     zipInput.value = stop.zip || '';
                     if (!stop._lastFetchedZip) stop._lastFetchedZip = '';
                     if (!stop._isFetching) stop._isFetching = false;
+                    if (!stop._zipFetchRequestId) stop._zipFetchRequestId = 0;
                     zipInput._lastFetchedZip = stop._lastFetchedZip;
                     zipInput._isFetching = stop._isFetching;
                     // zipInput.addEventListener('input', function () {
@@ -5843,8 +6211,12 @@
                     // });
 
                     zipInput.addEventListener('input', function () {
-                        const trimmedValue = this.value.trim();
+                        const trimmedValue = applyPostalCodeSanitization(this);
+                        const previousZip = stop.zip;
                         stop.zip = trimmedValue;
+                        if (trimmedValue !== previousZip) {
+                            clearStopLocationForZipChange(index, trimmedValue);
+                        }
 
                         if (this.value) {
                             zipInputField.classList.add('has-value');
@@ -5852,18 +6224,13 @@
                             zipInputField.classList.remove('has-value');
                         }
 
-                        // STRICT REGEX VALIDATION
-                        const usZipRegex = /^\d{5}$/;
-                        const caZipRegex = /^[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d$/;
-                        const isUsZip = usZipRegex.test(trimmedValue);
-                        const isCaZip = caZipRegex.test(trimmedValue);
+                        scheduleStopZipFetch(index);
+                    });
 
-                        // Fetch every time if valid ZIP format (no caching)
-                        if (isUsZip || isCaZip) {
-                            fetchStopFromZip(index, function (success) {
-                                // Callback after fetch completes (optional)
-                            });
-                        }
+                    zipInput.addEventListener('blur', function () {
+                        applyPostalCodeSanitization(this);
+                        stop.zip = normalizePostalCode(this.value) || this.value.trim();
+                        scheduleStopZipFetch(index, { immediate: true });
                     });
 
                     if (stop.zip) {
@@ -5914,15 +6281,21 @@
                 selectedTextFiller.enableForAllInputs();
             }
 
-            window.fetchStopFromZip = function fetchStopFromZip(index, callback) {
+            window.fetchStopFromZip = function fetchStopFromZip(index, callback, requestedZip) {
                 const stop = stops[index];
                 const zipInput = document.getElementById('stop-zip-' + index);
-                const zip = zipInput ? zipInput.value.trim() : stop.zip;
+                const zip = normalizePostalCode(requestedZip || (zipInput ? zipInput.value : stop.zip));
                 if (!zip) {
                     showToast('Please enter ZIP code', 2000);
                     if (callback) callback(false);
                     return;
                 }
+                if (zipInput) zipInput.value = zip;
+                stop.zip = zip;
+                const requestId = Date.now() + Math.random();
+                stop._zipFetchRequestId = requestId;
+                stop._isFetching = true;
+                if (zipInput) zipInput._isFetching = true;
                 requestApiFromExtension({
                     url: 'https://clienttools2.avrlgeneration.com/search_by_zip',
                     method: 'POST',
@@ -5933,6 +6306,12 @@
                         zipcode: zip
                     }
                 }).then(function (bridgeResponse) {
+                    const isCurrentZipRequest = stop._zipFetchRequestId === requestId && normalizePostalCode(stop.zip) === zip;
+                    if (!isCurrentZipRequest) {
+                        if (callback) callback(false);
+                        return;
+                    }
+
                     let success = false;
                     if (bridgeResponse && bridgeResponse.success === true) {
                         try {
@@ -5940,13 +6319,9 @@
                             if (response.status === 'ok') {
                                 stop.city = response.city || '';
                                 stop.state = response.state || '';
-                                if (response.country === 'USA') {
-                                    stop.country = 'US';
-                                } else if (response.country === 'Canada') {
-                                    stop.country = 'CA';
-                                } else {
-                                    stop.country = 'US';
-                                }
+                                stop.country = normalizeCountryCode(response.country);
+                                stop._lastFetchedZip = zip;
+                                if (zipInput) zipInput._lastFetchedZip = zip;
                                 success = true;
                                 showToast('Location: ' + (stop.city || '') + ', ' + (stop.state || ''), 1500);
                             } else {
@@ -5963,35 +6338,30 @@
                     if (!success) {
                         stop.city = '';
                         stop.state = '';
+                        stop.country = inferCountryFromPostalCode(zip) || 'US';
                     }
 
-                    const locationTextSpan = document.getElementById('stop-location-text-' + index);
-                    if (locationTextSpan) {
-                        const parts = [];
-                        if (stop.city) parts.push(stop.city);
-                        if (stop.state) parts.push(stop.state);
-                        if (stop.country) parts.push(stop.country);
-
-                        const locationTextDiv = locationTextSpan.parentElement;
-
-                        if (parts.length > 0) {
-                            locationTextSpan.textContent = parts.join(', ');
-                            if (locationTextDiv) {
-                                locationTextDiv.style.display = 'block';
-                                locationTextDiv.classList.remove('placeholder');
-                            }
-                        } else {
-                            locationTextSpan.textContent = 'Enter ZIP & fetch';
-                            if (locationTextDiv) {
-                                locationTextDiv.classList.add('placeholder');
-                            }
-                        }
+                    updateStopLocationText(index);
+                    if (stop._zipFetchRequestId === requestId) {
+                        stop._isFetching = false;
+                        if (zipInput) zipInput._isFetching = false;
                     }
 
                     if (callback) callback(success);
                 }).catch(function () {
+                    const isCurrentZipRequest = stop._zipFetchRequestId === requestId && normalizePostalCode(stop.zip) === zip;
+                    if (!isCurrentZipRequest) {
+                        if (callback) callback(false);
+                        return;
+                    }
                     stop.city = '';
                     stop.state = '';
+                    stop.country = inferCountryFromPostalCode(zip) || 'US';
+                    updateStopLocationText(index);
+                    if (stop._zipFetchRequestId === requestId) {
+                        stop._isFetching = false;
+                        if (zipInput) zipInput._isFetching = false;
+                    }
                     showToast('Failed to fetch location details', 2000);
                     if (callback) callback(false);
                 });
@@ -6112,7 +6482,11 @@
                 const fragment = document.createDocumentFragment();
                 const fields = account.form_fields;
                 const visibleFields = fields.filter(function (field) {
-                    return !field.hidden;
+                    return !field.hidden &&
+                        field.id !== 'shipper_code' &&
+                        field.api_key !== 'shipper_code' &&
+                        field.id !== 'load_id' &&
+                        field.api_key !== 'load_id';
                 });
                 for (let i = 0; i < visibleFields.length; i += 2) {
                     const row = document.createElement('div');
@@ -6129,6 +6503,41 @@
                 form.appendChild(fragment);
                 renderFormExtraFields(account);
                 selectedTextFiller.enableForAllInputs();
+            }
+
+            function getCurrentAccountName() {
+                return String(
+                    currentAccount?.account_name ||
+                    config?.display_account_name ||
+                    window.glass_selected_account ||
+                    currentAccount?.account ||
+                    ''
+                ).trim();
+            }
+
+            function shouldForceFormShowMore(account) {
+                const clientName = String(config?.client_name || '').trim().toLowerCase();
+                const activeAccountName = String(
+                    config?.display_account_name ||
+                    window.glass_selected_account ||
+                    account?.account_name ||
+                    account?.account ||
+                    ''
+                ).trim().toLowerCase();
+                return activeAccountName === 'triage_unitedrentals';
+            }
+
+            function setFormExtraFieldsVisible(visible) {
+                const extraFieldsContainer = document.getElementById('form-extra-fields');
+                const showMoreToggle = document.getElementById('form-show-more-toggle');
+                if (!extraFieldsContainer || !showMoreToggle) return;
+
+                const toggleText = showMoreToggle.querySelector('span');
+                extraFieldsContainer.classList.toggle('hide', !visible);
+                showMoreToggle.classList.toggle('expanded', visible);
+                if (toggleText) {
+                    toggleText.textContent = visible ? 'Show Less' : 'Show More';
+                }
             }
 
             function renderFormExtraFields(account) {
@@ -6156,6 +6565,9 @@
                     fragment.appendChild(row);
                 }
                 extraFieldsContainer.appendChild(fragment);
+                if (shouldForceFormShowMore(account)) {
+                    setFormExtraFieldsVisible(true);
+                }
             }
 
             function toggleFormExtraFields() {
@@ -6216,6 +6628,7 @@
                 }
                 const options = field.options || [];
                 const optionElements = [];
+                let suppressDropdownOpen = false;
                 options.forEach(function (opt) {
                     const optValue = (opt.value !== undefined && opt.value !== null) ? opt.value : opt;
                     const optLabel = opt.label || opt;
@@ -6289,8 +6702,32 @@
                 }
 
                 updateSearchInput();
+                function openDropdown() {
+                    if (suppressDropdownOpen) return;
+                    dropdown.classList.remove('hide');
+                    optionElements.forEach(opt => opt.element.classList.remove('hide'));
+                }
+
                 searchInput.addEventListener('input', function () {
+                    dropdown.classList.remove('hide');
                     const searchTerm = this.value.toLowerCase().trim();
+                    if (!isMultiSelect && searchTerm) {
+                        const exactMatches = optionElements.filter(function (opt) {
+                            return String(opt.label || '').toLowerCase().trim() === searchTerm ||
+                                String(opt.value || '').toLowerCase().trim() === searchTerm;
+                        });
+                        if (exactMatches.length === 1) {
+                            selectedValues = [exactMatches[0].value];
+                            searchInput.value = exactMatches[0].label;
+                            suppressDropdownOpen = true;
+                            dropdown.classList.add('hide');
+                            updateSearchInput();
+                            setTimeout(function () {
+                                suppressDropdownOpen = false;
+                            }, 150);
+                            return;
+                        }
+                    }
                     if (isMultiSelect && searchTerm) {
                         optionElements.forEach(function (opt) {
                             if (opt.label.toLowerCase().includes(searchTerm)) {
@@ -6310,8 +6747,10 @@
                     }
                 });
                 searchInput.addEventListener('focus', function () {
-                    dropdown.classList.remove('hide');
-                    optionElements.forEach(opt => opt.element.classList.remove('hide'));
+                    openDropdown();
+                });
+                searchInput.addEventListener('click', function () {
+                    openDropdown();
                 });
                 if (isMultiSelect) {
                     searchInput.addEventListener('focus', function () {
@@ -6372,6 +6811,18 @@
                 const isDistanceField = field.id === 'distance';
                 const hasGoogleMaps = config && config.third_party_extensions && config.third_party_extensions.google_maps["enabled"];
                 const isDateTimeField = field.type === 'datetime-local' || field.id === 'pickup_date' || field.id === 'drop_date';
+                const dimensionFieldNames = ['length', 'width', 'height'];
+                const fieldIdentity = [
+                    field.id,
+                    field.name,
+                    field.variable_name,
+                    field.label,
+                    field.field_key_name
+                ].map(function (value) { return String(value || '').toLowerCase(); });
+                const isDimensionField = field.type === 'dimension' || fieldIdentity.some(function (value) {
+                    return dimensionFieldNames.includes(value);
+                });
+                const isIntegerField = field.type === 'integer' || (field.attribute_number === true && /^gpkey\.int\./.test(String(field.api_key || '')));
                 let inputWrapper;
                 if ((isDistanceField && hasGoogleMaps) || isDateTimeField) {
                     inputWrapper = document.createElement('div');
@@ -6868,16 +7319,153 @@
                     });
                 } else {
                     input = document.createElement('input');
-                    input.type = field.type || 'text';
-                    console.log(field);
-                    console.log(field.attribute_number);
+                    input.type = (isDimensionField || isIntegerField) ? 'text' : (field.type || 'text');
                     input.placeholder = ' ';
                 }
                 input.id = field.id;
                 input.name = field.id;
                 input.autocomplete = 'off';
+                if (isDimensionField) {
+                    input.dataset.dimensionField = 'true';
+                }
                 if (field.id == "load_id") {
-                    input.value = `${window.logged_in_consumer}_${Math.floor(Date.now() * 1000 + (performance.now() % 1) * 1000)}`;
+                    input.value = getGeneratedLoadId();
+                }
+                function parseIntegerValue(text) {
+                    const match = String(text || '').match(/-?\d+(?:\.\d+)?/);
+                    if (!match) return '';
+                    const parsed = Math.round(Number(match[0]));
+                    return Number.isFinite(parsed) ? String(parsed) : '';
+                }
+
+                function parseIntegerTokens(text) {
+                    return String(text || '')
+                        .match(/\d+(?:\.\d+)?/g)
+                        ?.map(function (value) { return Math.round(Number(value)); })
+                        .filter(function (value) { return Number.isFinite(value); }) || [];
+                }
+
+                function getDimensionFallbackUnit(text) {
+                    const normalized = String(text || '').toLowerCase();
+                    const hasFeet = /\b(?:feet|foot|ft)\b|'/i.test(normalized);
+                    const hasInches = /\b(?:inches|inch|in)\b|"/i.test(normalized);
+                    return hasFeet && !hasInches ? 'ft' : 'in';
+                }
+
+                function parseDimensionNumber(text, fallbackUnit) {
+                    const raw = String(text || '');
+                    const numberMatch = raw.match(/-?\d+(?:\.\d+)?/);
+                    if (!numberMatch) return null;
+
+                    const value = Number(numberMatch[0]);
+                    if (!Number.isFinite(value)) return null;
+
+                    const normalized = raw.toLowerCase();
+                    const unit = /\b(?:feet|foot|ft)\b|'/i.test(normalized)
+                        ? 'ft'
+                        : (/\b(?:inches|inch|in)\b|"/i.test(normalized) ? 'in' : fallbackUnit);
+                    const inches = unit === 'ft' ? value * 12 : value;
+                    return Math.round(inches);
+                }
+
+                function parseDimensionText(text) {
+                    const raw = String(text || '').trim();
+                    const fallbackUnit = getDimensionFallbackUnit(raw);
+                    const parts = raw
+                        .split(/\s*(?:x|×|\*)\s*/i)
+                        .map(function (part) { return part.trim(); })
+                        .filter(Boolean);
+
+                    if (parts.length >= 3) {
+                        const values = parts
+                            .slice(0, 3)
+                            .map(function (part) { return parseDimensionNumber(part, fallbackUnit); });
+                        if (values.every(function (value) { return Number.isFinite(value); })) {
+                            return {
+                                length: values[0],
+                                width: values[1],
+                                height: values[2]
+                            };
+                        }
+                    }
+
+                    const values = Array.from(raw.matchAll(/-?\d+(?:\.\d+)?\s*(?:feet|foot|ft|inches|inch|in|['"])?/gi))
+                        .map(function (match) { return parseDimensionNumber(match[0], fallbackUnit); })
+                        .filter(function (value) { return Number.isFinite(value); });
+
+                    if (values.length < 3) return null;
+                    return {
+                        length: values[0],
+                        width: values[1],
+                        height: values[2]
+                    };
+                }
+
+                function applySingleDimensionValue(inputElement) {
+                    const parsed = parseIntegerValue(inputElement.value);
+                    if (!parsed) return false;
+                    if (inputElement.value === parsed) return false;
+                    inputElement.value = parsed;
+                    inputElement.dispatchEvent(new Event('change', { bubbles: true }));
+                    return true;
+                }
+
+                function setDimensionInputValue(fieldId, value) {
+                    const dimensionInput = document.getElementById(fieldId);
+                    if (!dimensionInput) return;
+                    dimensionInput.value = String(value);
+                    dimensionInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    const dimensionField = dimensionInput.closest('.input-field');
+                    if (dimensionField) dimensionField.classList.add('has-value');
+                }
+
+                function applyDimensionText(text, sourceInput) {
+                    const dimensions = parseDimensionText(text);
+                    if (dimensions) {
+                        setDimensionInputValue('length', dimensions.length);
+                        setDimensionInputValue('width', dimensions.width);
+                        setDimensionInputValue('height', dimensions.height);
+                        return true;
+                    }
+
+                    if (!sourceInput) return false;
+                    const parsedDimension = parseDimensionNumber(text, getDimensionFallbackUnit(text));
+                    const parsed = Number.isFinite(parsedDimension) ? String(parsedDimension) : parseIntegerValue(text);
+                    if (!parsed) return false;
+                    if (sourceInput.value !== parsed) {
+                        sourceInput.value = parsed;
+                        sourceInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    return true;
+                }
+
+                if (isDimensionField) {
+                    window.avrlApplyDimensionText = applyDimensionText;
+                }
+                if (isDimensionField) {
+                    input.avrlNormalizeAutofillValue = function () {
+                        applyDimensionText(this.value, this);
+                    };
+                } else if (isIntegerField) {
+                    input.avrlNormalizeAutofillValue = function () {
+                        const parsed = parseIntegerValue(this.value);
+                        if (parsed) {
+                            this.value = parsed;
+                            this.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    };
+                }
+
+                if (isDimensionField) {
+                    input.addEventListener('paste', function (event) {
+                        const pastedText = event.clipboardData?.getData('text') || '';
+                        if (applyDimensionText(pastedText, this)) {
+                            event.preventDefault();
+                        }
+                    });
+                    input.addEventListener('blur', function () {
+                        applyDimensionText(this.value, this);
+                    });
                 }
                 // Only add has-value if there's actual content
                 if (field.default !== undefined && field.default !== null && field.default !== '' &&
@@ -6888,6 +7476,16 @@
                 if (field.required) input.required = true;
                 let sanitizeTimer; // Declare timer for numeric sanitization
                 input.addEventListener('input', function () {
+                    if (isDimensionField && parseIntegerTokens(this.value).length >= 3 && applyDimensionText(this.value, this)) {
+                        return;
+                    }
+                    if (isIntegerField || isDimensionField) {
+                        clearTimeout(sanitizeTimer);
+                        sanitizeTimer = setTimeout(() => {
+                            const parsed = parseIntegerValue(input.value);
+                            input.value = parsed || '';
+                        }, 120);
+                    } else
                     if (field.attribute_number == true) {
                         clearTimeout(sanitizeTimer); // Clear previous timer
                         sanitizeTimer = setTimeout(() => {
@@ -6949,25 +7547,31 @@
                 console.log(stops);
                 if (stops.length >= 1) {
                     const origin = stops[0];
+                    const originPostalCode = normalizePostalCode(origin.zip) || '';
+                    origin.zip = originPostalCode;
                     formData.origin_city = origin.city;
                     formData.origin_state = origin.state;
                     formData.origin_country = origin.country === 'US' ? 'USA' : origin.country;
-                    formData.origin_postal_code = origin.zip;
+                    formData.origin_postal_code = originPostalCode;
                 }
                 if (stops.length >= 2) {
                     const destination = stops[stops.length - 1];
+                    const destinationPostalCode = normalizePostalCode(destination.zip) || '';
+                    destination.zip = destinationPostalCode;
                     formData.destination_city = destination.city;
                     formData.destination_state = destination.state;
                     formData.destination_country = destination.country === 'US' ? 'USA' : destination.country;
-                    formData.destination_postal_code = destination.zip;
+                    formData.destination_postal_code = destinationPostalCode;
                 }
                 formData.stops_info = stops.map(function (stop, index) {
                     const stopType = (index === 0) ? 'pickup' : 'delivery';
+                    const postalCode = normalizePostalCode(stop.zip) || '';
+                    stop.zip = postalCode;
                     const stopInfo = {
                         city: stop.city,
                         state: stop.state,
                         country: stop.country === 'US' ? 'USA' : stop.country,
-                        postal_code: stop.zip,
+                        postal_code: postalCode,
                         type: stopType,
                         facility_name: stop.facility_name || '',
                         live_drop: stop.type
@@ -7069,6 +7673,8 @@
                 if (formData.commodity === undefined) {
                     formData.commodity = '';
                 }
+                formData.shipper_code = getCurrentAccountName();
+                formData.load_id = getGeneratedLoadId();
                 if (currentAccount && currentAccount.hidden_fields) {
                     currentAccount.hidden_fields.forEach(function (field) {
                         if (field.default !== undefined) {
@@ -7287,8 +7893,9 @@
             }
 
             function getThreeDigitZip(postalCode) {
-                const digits = String(postalCode || '').replace(/\D/g, '');
-                return digits.slice(0, 3);
+                const normalizedPostalCode = normalizePostalCode(postalCode);
+                if (!normalizedPostalCode) return '';
+                return normalizedPostalCode.slice(0, 3);
             }
 
             function getActiveSessionKey() {
@@ -7297,6 +7904,31 @@
                         resolve(result?.glass_active_user_session_key || window.supergen_session_key || null);
                     });
                 });
+            }
+
+            function isWincacheAuthExpiredResponse(response) {
+                const status = Number(response?.status);
+                const message = String(
+                    response?.data?.message ||
+                    response?.data?.error ||
+                    response?.error ||
+                    ''
+                ).toLowerCase();
+                return status === 401 && message.includes('invalid token');
+            }
+
+            function handleWincacheAuthExpired() {
+                showToast('Session expired. Please select account again.', 3000);
+                window.parent.postMessage({
+                    source: 'avrl-glass-client',
+                    action: 'show-error-rate-fetch',
+                    message: 'Session expired. Please select account again.'
+                }, '*');
+                window.parent.postMessage({
+                    source: 'avrl-glass-client',
+                    action: 'open-login-page',
+                    url: 'https://glass.1avrl.com/render_page_to_user'
+                }, '*');
             }
 
             async function fetchWincacheData(formData, wincacheUrl) {
@@ -7329,6 +7961,10 @@
                     redirect: 'follow'
                 });
                 if (!bridgeResponse || bridgeResponse.success !== true) {
+                    if (isWincacheAuthExpiredResponse(bridgeResponse)) {
+                        handleWincacheAuthExpired();
+                        return [];
+                    }
                     throw new Error(bridgeResponse?.error || 'Wincache request failed');
                 }
 
@@ -7338,8 +7974,15 @@
                     return [];
                 }
 
-                return result.data
-                    .map(prepareWincacheRecordForDisplay);
+                const weekFilter = result.analytics && Array.isArray(result.analytics.week_filter)
+                    ? result.analytics.week_filter
+                    : [];
+                const preparedRecords = result.data.map(function (record) {
+                    return prepareWincacheRecordForDisplay(record, weekFilter);
+                });
+                preparedRecords.analytics = result.analytics || {};
+                preparedRecords.week_filter = weekFilter;
+                return preparedRecords;
             }
 
             function formatWincacheDisplayCurrency(value) {
@@ -7407,7 +8050,46 @@
                 return Math.min(8, weekBucket);
             }
 
-            function prepareWincacheRecordForDisplay(record) {
+            function getWincacheWeekTagFromAnalytics(pickupDate, weekFilter) {
+                if (!pickupDate || !Array.isArray(weekFilter)) return null;
+                const pickupDateObj = new Date(pickupDate + 'T00:00:00');
+                const pickupTime = pickupDateObj.getTime();
+                if (Number.isNaN(pickupTime)) return null;
+
+                function parseWeekRange(rangeText, baseYear) {
+                    const normalizedRange = String(rangeText || '')
+                        .trim()
+                        .replace(/[\u2013\u2014\u2012\u2011]/g, '-')
+                        .replace(/\?{3}\|\?{3}/g, '-')
+                        .replace(/\s+/g, ' ');
+                    const match = normalizedRange.match(/^([A-Za-z]{3})\s+(\d{1,2})-([A-Za-z]{3})?\s*(\d{1,2})$/);
+                    if (!match) return null;
+
+                    const startMonth = match[1];
+                    const startDay = match[2];
+                    const endMonth = match[3] || startMonth;
+                    const endDay = match[4];
+                    const start = new Date(`${startMonth} ${startDay}, ${baseYear} 00:00:00`);
+                    let end = new Date(`${endMonth} ${endDay}, ${baseYear} 23:59:59`);
+
+                    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+                    if (end.getTime() < start.getTime()) {
+                        end = new Date(`${endMonth} ${endDay}, ${baseYear + 1} 23:59:59`);
+                    }
+                    return { start: start.getTime(), end: end.getTime() };
+                }
+
+                for (const bucket of weekFilter) {
+                    const parsedRange = parseWeekRange(bucket?.display_week_range, pickupDateObj.getFullYear());
+                    if (!parsedRange) continue;
+                    if (pickupTime >= parsedRange.start && pickupTime <= parsedRange.end) {
+                        return bucket.week_tag || null;
+                    }
+                }
+                return null;
+            }
+
+            function prepareWincacheRecordForDisplay(record, weekFilter) {
                 const stopsInfo = Array.isArray(record?.stops_info) ? record.stops_info : [];
                 const originStop = stopsInfo[0];
                 const destinationStop = stopsInfo[stopsInfo.length - 1];
@@ -7445,6 +8127,7 @@
                         fsc_cost: fscCost
                     },
                     week_bucket: getWincacheWeekBucket(record.pickup_date),
+                    week_tag: record.week_tag || record.week_bucket_tag || getWincacheWeekTagFromAnalytics(record.pickup_date, weekFilter),
                     display_rows: displayRows
                 });
             }
@@ -7607,7 +8290,7 @@
                     destination: {
                         postal_code_3zip: destinationZip3
                     },
-                    week_duration: -1,
+                    week_duration: -8,
                     equipment_type: equipmentType
                 };
             }
@@ -7686,10 +8369,10 @@
                 barBottom: 30,
                 barHeight: 10,
                 markerLineBottom: 10,
-                markerLineHeight: 45,
-                markerPillBottom: 45,
-                bidLineHeight: 53,
-                bidPillBottom: 60
+                markerLineHeight: 34,
+                markerPillBottom: 44,
+                bidLineHeight: 42,
+                bidPillBottom: 56
             };
 
             function getMiniGraphRange(rateData, bidSubValue, options = {}) {
@@ -7719,9 +8402,9 @@
                 const actualMin = Math.min(...values);
                 const actualMax = Math.max(...values);
                 const spread = actualMax - actualMin || 100;
-                const padding = Math.ceil(spread * 0.4 / 25) * 25;
-                const minValue = Math.floor((actualMin - padding) / 25) * 25;
-                const maxValue = Math.ceil((actualMax + padding) / 25) * 25;
+                const padding = Math.ceil(spread * 0.4 / 50) * 50;
+                const minValue = Math.floor((actualMin - padding) / 50) * 50;
+                const maxValue = Math.ceil((actualMax + padding) / 50) * 50;
 
                 return {
                     minValue,
@@ -7735,7 +8418,7 @@
                 if (range > 5000) return { tickStep: 250, labelStep: 1000 };
                 if (range > 1500) return { tickStep: 100, labelStep: 500 };
                 if (range > 800) return { tickStep: 50, labelStep: 250 };
-                return { tickStep: 25, labelStep: 100 };
+                return { tickStep: 50, labelStep: 100 };
             }
 
             function appendMiniHorizontalGuides(containerElement) {
@@ -7886,8 +8569,8 @@
 
             function appendMiniStackedBar(containerElement, rateData, minValue, range) {
                 const baseRate = Number(rateData?.baseRate) || 0;
-                const avrlRate = Number(rateData?.avrlRate) || 0;
                 const paTotal = Number(rateData?.paTotal) || 0;
+                const compositionEnd = baseRate + Math.max(0, paTotal);
 
                 const stackedBar = document.createElement('div');
                 stackedBar.className = 'stacked-bar-horizontal';
@@ -7895,12 +8578,12 @@
     position:absolute;bottom:${MINI_GRAPH_LAYOUT.barBottom}px;height:${MINI_GRAPH_LAYOUT.barHeight}px;
     background:#eee;overflow:hidden;z-index:2;
     border-radius:0;
-    width:${((avrlRate - minValue) / range) * 100}%;
+    width:${((compositionEnd - minValue) / range) * 100}%;
     left:0;
   `;
 
                 const baseSeg = document.createElement('div');
-                const baseWidthPercent = ((baseRate - minValue) / Math.max(1, (avrlRate - minValue))) * 100;
+                const baseWidthPercent = ((baseRate - minValue) / Math.max(1, (compositionEnd - minValue))) * 100;
                 baseSeg.style.cssText = `
     position:absolute;top:0;bottom:0;left:0;
     width:${baseWidthPercent}%;
@@ -7914,7 +8597,7 @@
                 stackedBar.appendChild(baseSeg);
 
                 const premiumSeg = document.createElement('div');
-                const premiumWidthPercent = (paTotal / Math.max(1, (avrlRate - minValue))) * 100;
+                const premiumWidthPercent = (paTotal / Math.max(1, (compositionEnd - minValue))) * 100;
                 premiumSeg.style.cssText = `
     position:absolute;top:0;bottom:0;
     left:${baseWidthPercent}%;
@@ -7976,9 +8659,6 @@
       background:#fff;border:1px solid ${marker.color};color:${marker.color};
       border-radius:4px;padding:1px ${marker.labels.length > 1 ? '7px' : '5px'};font-size:${marker.labels.length > 1 ? '8px' : '9px'};font-weight:600;z-index:3;
     `;
-                    pill.addEventListener('mouseenter', (event) => showTooltip(event, displayLabel, Number(marker.value)));
-                    pill.addEventListener('mouseleave', hideTooltip);
-
                     containerElement.appendChild(line);
                     containerElement.appendChild(pill);
                     datBadgeEntries.push({ pill: pill, line: line, anchorPct: pct });
@@ -8013,8 +8693,6 @@
     background:#fff;border:1px solid #e91e63;color:#e91e63;
     border-radius:4px;padding:1px 5px;font-size:9px;font-weight:600;
   `;
-                bidMarkerPill.addEventListener('mouseenter', (event) => showTooltip(event, 'Bid Sub', Number(bidSub)));
-                bidMarkerPill.addEventListener('mouseleave', hideTooltip);
                 containerElement.appendChild(bidMarkerLine);
                 containerElement.appendChild(bidMarkerPill);
 
@@ -8158,8 +8836,24 @@
                             }
                         },
                         bid_type: bid_type,
-                        fuel_rate: document.getElementById('fuel-rate').textContent,
+                        fuel_rate: fuelSurcharge || 0,
                         reason_str: additionalData.reasons_str,
+                        linehaulInputConfig: {
+                            bidSub: false,
+                            baseRate: true,
+                            datLow: true,
+                            datRate: true,
+                            datHigh: true,
+                            wincache: true,
+                        },
+                        rateModeMoveConfig: {
+                            bidSub: true,
+                            baseRate: true,
+                            datLow: true,
+                            datRate: true,
+                            datHigh: true,
+                            wincache: true,
+                        },
                         lane_label: buildLaneLabelFromRequest(
                             requestFormData,
                             {
@@ -8179,12 +8873,20 @@
                     };
                     const finalizeGraphRender = function (wincacheRecords) {
                         const resolvedWincacheRecords = Array.isArray(wincacheRecords) ? wincacheRecords : [];
+                        const wincacheAnalytics = wincacheRecords?.analytics || {};
+                        const wincacheWeekFilter = Array.isArray(wincacheRecords?.week_filter)
+                            ? wincacheRecords.week_filter
+                            : (Array.isArray(wincacheAnalytics.week_filter) ? wincacheAnalytics.week_filter : []);
                         graphData.wincacheRecords = resolvedWincacheRecords;
                         graphData.wincacheData = resolvedWincacheRecords;
+                        graphData.wincacheAnalytics = wincacheAnalytics;
+                        graphData.wincacheWeekFilterOptions = wincacheWeekFilter;
                         graphData.wincacheBarConfig = {
-                        enableKeyboardNudge: true,
-                        selectedColor: 'rgb(30, 85, 45)',
-                        // dollarWidth: 50
+                            enableKeyboardNudge: true,
+                            enableClusterTooltip: false,
+                            selectedColor: 'rgb(30, 85, 45)',
+                            dollarWidth: 25,
+                            minPixelWidth: 10
                         };
                         rateGraph.updateGraph(graphData);
                     };
@@ -8333,6 +9035,7 @@
 
             function resetForm() {
                 if (currentAccount) {
+                    generatedLoadId = '';
                     document.getElementById("avrl_rate_type").textContent = "";
                     document.getElementById("rate-sliders").style.display = "none";
                     const failureMsg = document.getElementById('bid-failure-message');
@@ -8819,6 +9522,204 @@
                 }
             });
         };
+    </script>
+
+    <!-- WinCache graph test harness. Remove or comment this script block for production builds. -->
+    <script id="wincache-graph-test-harness">
+        function buildWincacheGraphTestRecords(options) {
+            const config = options || {};
+            const count = Number.isFinite(Number(config.count)) ? Number(config.count) : 80;
+            const center = Number.isFinite(Number(config.center)) ? Number(config.center) : 920;
+            const spread = Number.isFinite(Number(config.spread)) ? Number(config.spread) : 420;
+            const route = {
+                origin: {
+                    city: 'Chicago',
+                    state: 'IL',
+                    country: 'USA',
+                    postal_code: '60609',
+                    postal_code_3zip: '606'
+                },
+                destination: {
+                    city: 'Pioneer',
+                    state: 'OH',
+                    country: 'USA',
+                    postal_code: '43554',
+                    postal_code_3zip: '435'
+                }
+            };
+
+            return Array.from({ length: count }, function (_, index) {
+                const weekBucket = (index % 7) + 1;
+                const clusterOffset = ((index % 9) - 4) * (spread / 18);
+                const waveOffset = Math.sin(index * 1.7) * (spread / 24);
+                const allIn = Math.max(50, center + clusterOffset + waveOffset);
+                const fsc = 110 + (weekBucket * 4);
+                const linehaul = Math.max(0, allIn - fsc);
+                const pickupDay = String(Math.max(1, 28 - weekBucket)).padStart(2, '0');
+
+                return {
+                    wincache_record_id: 9000000000 + index,
+                    system_name: 'dat',
+                    pickup_date: '2026-04-' + pickupDay,
+                    week_bucket: weekBucket,
+                    stops_info: [route.origin, route.destination],
+                    allin_amount_broker: Number(allIn.toFixed(2)),
+                    allin_amount_currency_broker: 'USD',
+                    allin_amount_shipper: 0,
+                    allin_amount_currency_shipper: 'USD',
+                    linehaul_amount_broker: Number(linehaul.toFixed(2)),
+                    linehaul_amount_currency_broker: 'USD',
+                    linehaul_amount_shipper: 0,
+                    linehaul_amount_currency_shipper: 'USD',
+                    fsc_amount_broker: Number(fsc.toFixed(2)),
+                    fsc_amount_currency_broker: 'USD',
+                    fsc_amount_shipper: 0,
+                    fsc_amount_currency_shipper: 'USD',
+                    equipment_type: 'flatbed',
+                    tooltip_card: {
+                        header: 'WinCache',
+                        header_meta: 'DAT Contribution',
+                        origin: 'Chicago, IL, 60609, USA',
+                        destination: 'Pioneer, OH, 43554, USA',
+                        pickup_date: '2026-04-' + pickupDay,
+                        total_cost: '$' + Number(allIn).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                        linehaul_cost: '$' + Number(linehaul).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+                        fsc_cost: '$' + Number(fsc).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    }
+                };
+            });
+        }
+
+        function buildWincacheGraphTestData(options) {
+            const config = options || {};
+            const baseRate = Number.isFinite(Number(config.baseRate)) ? Number(config.baseRate) : 835.69;
+            const paTotal = Number.isFinite(Number(config.paTotal)) ? Number(config.paTotal) : 199;
+            const avrlRate = Number.isFinite(Number(config.avrlRate)) ? Number(config.avrlRate) : baseRate + paTotal;
+            const datRate = Number.isFinite(Number(config.datRate)) ? Number(config.datRate) : baseRate;
+            const fixedDollarWidth = getFixedWincacheTestDollarWidth(config);
+            const wincacheRecords = buildWincacheGraphTestRecords(config);
+
+            return {
+                avrlRate: avrlRate,
+                baseRate: baseRate,
+                paTotal: paTotal,
+                datLow: Number.isFinite(Number(config.datLow)) ? Number(config.datLow) : datRate - 120,
+                datRate: datRate,
+                datHigh: Number.isFinite(Number(config.datHigh)) ? Number(config.datHigh) : datRate + 140,
+                bid_type: config.bidType || 'All-In',
+                fuel_rate: Number.isFinite(Number(config.fuelRate)) ? Number(config.fuelRate) : 128.18,
+                premiums: [
+                    { code: 'TEST', description: 'Testing Premium Augment', amount: paTotal }
+                ],
+                base_rate_transformation: [
+                    { label: 'Naive Base Rate', value: baseRate, delta: 0 },
+                    { label: 'Base Rate', value: baseRate, delta: 0 }
+                ],
+                lane_label: config.laneLabel || 'Chicago, IL, 60609, USA --> Pioneer, OH, 43554, USA',
+                linehaulInputConfig: Object.assign({
+                    bidSub: true,
+                    datLow: true,
+                    datRate: true,
+                    datHigh: true,
+                    baseRate: true,
+                    wincache: true
+                }, config.linehaulInputConfig || {}),
+                rateModeMoveConfig: Object.assign({
+                    bidSub: true,
+                    baseRate: false,
+                    datLow: true,
+                    datRate: true,
+                    datHigh: true,
+                    wincache: true
+                }, config.rateModeMoveConfig || {}),
+                datorigin: '3_digit_zip',
+                datoriginname: '606xx',
+                datdestination: '3_digit_zip',
+                datdesname: '435xx',
+                dattimeframe: String(config.timeframe || '7 days'),
+                dat_contribution: {
+                    show_in_graph: {},
+                    show_data: {
+                        dat_yourrate_reports: { label: 'DAT Contribution Reports', value: config.reports || 12 },
+                        dat_yourrate_companies: { label: 'DAT Contribution Companies', value: config.companies || 7 }
+                    }
+                },
+                wincacheRecords: wincacheRecords,
+                wincacheData: wincacheRecords,
+                wincacheBarConfig: {
+                    enableKeyboardNudge: true,
+                    enableClusterTooltip: config.enableClusterTooltip !== false,
+                    selectedColor: config.selectedColor || 'rgb(30, 85, 45)',
+                    height: Number.isFinite(Number(config.height)) ? Number(config.height) : 196,
+                    color: config.color || 'rgba(34, 94, 45, 0.20)',
+                    minPixelWidth: Number.isFinite(Number(config.minPixelWidth)) ? Number(config.minPixelWidth) : 5,
+                    dollarWidth: fixedDollarWidth
+                }
+            };
+        }
+
+        function getFixedWincacheTestDollarWidth(config) {
+            const explicitDollarWidth = Number(config.dollarWidth);
+            if (Number.isFinite(explicitDollarWidth) && explicitDollarWidth > 0) {
+                return explicitDollarWidth;
+            }
+
+            const widthMode = String(config.widthMode || '').trim().toLowerCase();
+            const fixedMatch = widthMode.match(/^fixed(\d+(?:\.\d+)?)$/);
+            if (fixedMatch) {
+                const parsedWidth = Number(fixedMatch[1]);
+                if (Number.isFinite(parsedWidth) && parsedWidth > 0) return parsedWidth;
+            }
+
+            if (config.fixed10 === true) return 10;
+            return undefined;
+        }
+
+        window.testWincacheGraphScenario = function (options) {
+            const graphData = buildWincacheGraphTestData(options || {});
+            rateGraph.updateGraph(graphData);
+            if (options && options.openGuest === true) {
+                rateGraph.openInGuestPage();
+            }
+            return graphData;
+        };
+
+        window.testWincacheGraphAuto = function (options) {
+            return window.testWincacheGraphScenario(Object.assign({}, options || {}, { widthMode: 'auto' }));
+        };
+
+        window.testWincacheGraphFixed10 = function (options) {
+            return window.testWincacheGraphScenario(Object.assign({}, options || {}, { widthMode: 'fixed10' }));
+        };
+
+        window.testWincacheGraphFixed = function (dollarWidth, options) {
+            return window.testWincacheGraphScenario(Object.assign({}, options || {}, { dollarWidth: dollarWidth }));
+        };
+
+        const WINCACHE_GRAPH_TEST_SCENARIO = {
+            enabled: false,
+            widthMode: 'fixed25', // auto | fixed10 | fixed15 | fixed29, or use dollarWidth
+            openGuest: false,
+            count: 50,
+            center: 1500,
+            spread: 800,
+            baseRate: 700,
+            paTotal: 300,
+            datLow: 1000,
+            datRate: 1200,
+            datHigh: 1250
+        };
+
+        if (WINCACHE_GRAPH_TEST_SCENARIO.enabled) {
+            const runWincacheGraphTestScenario = function () {
+                window.testWincacheGraphScenario(WINCACHE_GRAPH_TEST_SCENARIO);
+            };
+            if (document.readyState === 'loading') {
+                window.addEventListener('DOMContentLoaded', runWincacheGraphTestScenario);
+            } else {
+                runWincacheGraphTestScenario();
+            }
+        }
     </script>
 
 

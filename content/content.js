@@ -355,9 +355,10 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
   // Create the iframe container (only in top frame)
   function createIframeContainer() {
+    console.log(document)
     console.log('[content.js] createIframeContainer called. isTopFrame:', isTopFrame);
     if (!isTopFrame) {
-      console.warn('[content.js] Skipping iframe creation - not in top frame');
+      console.info('[content.js] Skipping iframe creation - not in top frame');
       return null;
     }
 
@@ -426,6 +427,10 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     console.log(request);
     if (request.action === 'toggleIframe') {
+      if (!isTopFrame) {
+        sendResponse({ visible: false, ignored: true, reason: 'not_top_frame' });
+        return true;
+      }
 
 
 
@@ -477,6 +482,15 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
     } else if (request.action === 'getState') {
       sendResponse({ visible: isVisible });
+    } else if (request.action === 'get-selected-text-direct') {
+      sendResponse({ text: getSelectedTextEverywhere().toString().trim() });
+    } else if (request.action === 'clear-selection-direct') {
+      if (window.location.protocol === 'chrome-extension:') {
+        sendResponse({ success: true, ignored: true, reason: 'extension_frame' });
+        return true;
+      }
+      clearCurrentPageSelection();
+      sendResponse({ success: true });
     }
     return true; // Keep message channel open for async response
   });
@@ -943,6 +957,67 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     tip.style.top = `${top}px`;
   }
 
+  function buildWincacheClusterTooltipHtml(records) {
+    const amounts = records
+      .map((record) => getWincacheGraphAmount(record))
+      .filter((amount) => Number.isFinite(amount) && amount > 0);
+    const pickupDates = records
+      .map((record) => record?.pickup_date)
+      .filter(Boolean)
+      .sort();
+    const minAmount = Math.min(...amounts);
+    const maxAmount = Math.max(...amounts);
+    const avgAmount = amounts.reduce((sum, amount) => sum + amount, 0) / Math.max(1, amounts.length);
+    const dateRange = pickupDates.length
+      ? `${pickupDates[0]}${pickupDates[pickupDates.length - 1] !== pickupDates[0] ? ` - ${pickupDates[pickupDates.length - 1]}` : ''}`
+      : 'N/A';
+
+    return `
+      <div class="wincache-tooltip-card wincache-cluster-tooltip-card">
+        <div class="wincache-tooltip-header">WinCache Cluster<span class="wincache-tooltip-header-meta">[${records.length} records]</span></div>
+        <div class="wincache-tooltip-cluster-row">
+          <span>Broker Cost Range:</span>
+          <strong>${escapeTooltipValue(formatWincacheCurrency(minAmount))} - ${escapeTooltipValue(formatWincacheCurrency(maxAmount))}</strong>
+        </div>
+        <div class="wincache-tooltip-cluster-row">
+          <span>Avg Broker Cost:</span>
+          <strong>${escapeTooltipValue(formatWincacheCurrency(avgAmount))}</strong>
+        </div>
+        <div class="wincache-tooltip-cluster-row">
+          <span>Pickup Range:</span>
+          <strong>${escapeTooltipValue(dateRange)}</strong>
+        </div>
+      </div>
+    `;
+  }
+
+  function showWincacheClusterTooltipForBar(bar, records) {
+    const tip = ensureGuestTooltip();
+    const barRect = bar.getBoundingClientRect();
+    const modalRect = document.querySelector('.rate-graph-modal-content')?.getBoundingClientRect() || {
+      left: 8,
+      right: window.innerWidth - 8,
+      top: 8,
+      bottom: window.innerHeight - 8
+    };
+    tip.className = 'avrl-wincache-tooltip';
+    tip.innerHTML = buildWincacheClusterTooltipHtml(records);
+    tip.style.opacity = '1';
+    tip.style.transform = 'none';
+
+    const tooltipWidth = tip.offsetWidth || 300;
+    const tooltipHeight = tip.offsetHeight || 120;
+    const gap = 7;
+    const left = Math.max(modalRect.left + 8, Math.min(
+      barRect.left + (barRect.width / 2) - (tooltipWidth / 2),
+      modalRect.right - tooltipWidth - 8
+    ));
+    const top = Math.max(8, barRect.top - tooltipHeight - gap);
+
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+
   function buildGraphMarkerTooltipHtml(title, value, color) {
     return `
       <div class="avrl-graph-marker-tooltip-card" style="--marker-color: ${color || '#045d69'};">
@@ -977,13 +1052,13 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
   function getAxisStepCandidates(rawStep) {
     const niceStep = getNiceAxisStep(rawStep);
-    const baseSteps = [25, 50, 100, 250, 500, 1000, 2000, 5000, 10000];
+    const baseSteps = [50, 100, 250, 500, 1000, 2000, 5000, 10000];
     const candidates = new Set(baseSteps);
     candidates.add(niceStep);
     candidates.add(getNiceAxisStep(niceStep * 2));
     candidates.add(getNiceAxisStep(niceStep / 2));
     return Array.from(candidates)
-      .filter((step) => Number.isFinite(step) && step > 0)
+      .filter((step) => Number.isFinite(step) && step >= 50)
       .sort((a, b) => a - b);
   }
 
@@ -1047,8 +1122,9 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     const labelStep = bestScale.labelStep;
     const labelCount = bestScale.labelCount;
     const range = Math.max(1, axisMax - axisMin);
-    const minorStep = bestScale.pxPerMajor >= bestScale.requiredPx * 1.35
-      ? (labelStep >= 500 ? labelStep / 5 : labelStep / 2)
+    const candidateMinorStep = labelStep >= 500 ? labelStep / 5 : labelStep / 2;
+    const minorStep = bestScale.pxPerMajor >= bestScale.requiredPx * 1.35 && candidateMinorStep >= 50
+      ? candidateMinorStep
       : null;
 
     return {
@@ -1134,30 +1210,190 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     return Number.isFinite(parsed) ? parsed : 0;
   }
 
-  function getModeAdjustedRateData(rateData, originalRateMode, selectedRateMode) {
-    const fuel = toNumericAmount(rateData.fuel_rate);
+  const DEFAULT_RATE_MODE_MOVE_CONFIG = {
+    bidSub: true,
+    baseRate: false,
+    datLow: true,
+    datRate: true,
+    datHigh: true,
+    wincache: true
+  };
+
+  const DEFAULT_LINEHAUL_INPUT_CONFIG = {
+    bidSub: false,
+    datLow: false,
+    datRate: false,
+    datHigh: false,
+    baseRate: false,
+    wincache: false
+  };
+
+  function getRateModeMoveConfig(rateData) {
+    return {
+      ...DEFAULT_RATE_MODE_MOVE_CONFIG,
+      ...(rateData?.rateModeMoveConfig || rateData?.rate_mode_move_config || {})
+    };
+  }
+
+  function getLinehaulInputConfig(rateData) {
+    return {
+      ...DEFAULT_LINEHAUL_INPUT_CONFIG,
+      ...(rateData?.linehaulInputConfig || rateData?.linehaul_input_config || {})
+    };
+  }
+
+  function getRateModeDelta(originalRateMode, selectedRateMode, fuel) {
+    if (originalRateMode === selectedRateMode) return 0;
+    if (originalRateMode === 'all-in' && selectedRateMode === 'line-haul') return -fuel;
+    if (originalRateMode === 'line-haul' && selectedRateMode === 'all-in') return fuel;
+    return 0;
+  }
+
+  function getFieldSourceRateMode(rateData, originalRateMode, fieldName) {
+    if (fieldName === 'bidSub') return originalRateMode;
+    return 'all-in';
+  }
+
+  function getAdjustedModeValue(value, delta, shouldMove) {
+    const numericValue = toNumericAmount(value);
+    if (!shouldMove || !Number.isFinite(numericValue)) return numericValue;
+    return Math.max(0, numericValue + delta);
+  }
+
+  function getFieldModeValues(value, sourceMode, fuel) {
+    const numericValue = toNumericAmount(value);
+    if (!Number.isFinite(numericValue)) {
+      return { allIn: numericValue, linehaul: numericValue };
+    }
+
+    if (!fuel) {
+      return { allIn: numericValue, linehaul: numericValue };
+    }
+
+    if (sourceMode === 'line-haul') {
+      return {
+        allIn: numericValue + fuel,
+        linehaul: numericValue
+      };
+    }
+
+    return {
+      allIn: numericValue,
+      linehaul: Math.max(0, numericValue - fuel)
+    };
+  }
+
+  function getRateModeValue(value, sourceMode, selectedRateMode, fuel, shouldMove) {
+    const numericValue = toNumericAmount(value);
+    if (!shouldMove) return numericValue;
+
+    const modeValues = getFieldModeValues(numericValue, sourceMode, fuel);
+    const selectedValue = selectedRateMode === 'line-haul' ? modeValues.linehaul : modeValues.allIn;
+    return Number.isFinite(selectedValue) ? selectedValue : numericValue;
+  }
+
+  function shouldMoveRateModeField(fieldName, originalRateMode, moveConfig, linehaulInputConfig) {
+    if (moveConfig?.[fieldName] === true) return true;
+    return originalRateMode === 'line-haul' && linehaulInputConfig?.[fieldName] === true;
+  }
+
+  function getRateDataFuel(rateData) {
+    return toNumericAmount(rateData?.fuel_rate ?? rateData?.fuelRate ?? rateData?.fuel_surcharge);
+  }
+
+  function getWincacheGraphAmount(record) {
+    const graphAmount = Number(record?.__graph_wincache_amount_broker);
+    if (Number.isFinite(graphAmount) && graphAmount > 0) return graphAmount;
+    const legacyGraphAmount = Number(record?.__graph_allin_amount_broker);
+    if (Number.isFinite(legacyGraphAmount) && legacyGraphAmount > 0) return legacyGraphAmount;
+    return Number(record?.allin_amount_broker);
+  }
+
+  function getWincacheAmountForRateMode(record, selectedRateMode) {
+    const allInAmount = Number(record?.allin_amount_broker);
+    const linehaulAmount = Number(record?.linehaul_amount_broker);
+
+    if (selectedRateMode === 'line-haul') {
+      if (Number.isFinite(linehaulAmount) && linehaulAmount > 0) return linehaulAmount;
+      return null;
+    }
+
+    if (Number.isFinite(allInAmount) && allInAmount > 0) return allInAmount;
+    return null;
+  }
+
+  function getModeAdjustedWincacheRecords(records, selectedRateMode, shouldMove) {
+    if (!Array.isArray(records)) return records;
+    if (!shouldMove) return records;
+    return records.map((record) => {
+      const selectedAmount = getWincacheAmountForRateMode(record, selectedRateMode);
+      const nextRecord = { ...record };
+      delete nextRecord.__graph_wincache_amount_broker;
+      delete nextRecord.__graph_allin_amount_broker;
+      if (Number.isFinite(selectedAmount) && selectedAmount > 0) {
+        nextRecord.__graph_wincache_amount_broker = selectedAmount;
+      }
+      return nextRecord;
+    });
+  }
+
+  function getInitialLinehaulAdjustedRateData(rateData, originalRateMode) {
+    return {
+      ...rateData,
+      baseRate: toNumericAmount(rateData.baseRate ?? rateData.base_rate),
+      avrlRate: toNumericAmount(rateData.avrlRate ?? rateData.avrl_rate),
+      datLow: toNumericAmount(rateData.datLow),
+      datRate: toNumericAmount(rateData.datRate),
+      datHigh: toNumericAmount(rateData.datHigh),
+      base_rate: toNumericAmount(rateData.base_rate ?? rateData.baseRate),
+      avrl_rate: toNumericAmount(rateData.avrl_rate ?? rateData.avrlRate),
+      linehaulInputConfig: getLinehaulInputConfig(rateData)
+    };
+  }
+
+  function getModeAdjustedRateData(rateData, originalRateMode, selectedRateMode, moveConfig = getRateModeMoveConfig(rateData)) {
+    const fuel = getRateDataFuel(rateData);
     const originalBaseRate = toNumericAmount(rateData.baseRate);
     const originalAvrlRate = toNumericAmount(
       rateData.avrlRate != null ? rateData.avrlRate : (originalBaseRate + toNumericAmount(rateData.paTotal))
     );
-
-    let delta = 0;
-    if (originalRateMode === 'all-in' && selectedRateMode === 'line-haul') {
-      delta = -fuel;
-    } else if (originalRateMode === 'line-haul' && selectedRateMode === 'all-in') {
-      delta = fuel;
-    }
-
-    const adjustedBaseRate = Math.max(0, originalBaseRate + delta);
-    const adjustedAvrlRate = Math.max(0, originalAvrlRate + delta);
+    const linehaulInputConfig = getLinehaulInputConfig(rateData);
+    const getFieldValue = (fieldName, value) => {
+      const sourceMode = getFieldSourceRateMode(rateData, originalRateMode, fieldName);
+      return getRateModeValue(
+        value,
+        sourceMode,
+        selectedRateMode,
+        fuel,
+        shouldMoveRateModeField(fieldName, originalRateMode, moveConfig, linehaulInputConfig)
+      );
+    };
+    const adjustedBaseRate = getFieldValue('baseRate', originalBaseRate);
+    const adjustedAvrlRate = getFieldValue('bidSub', originalAvrlRate);
+    const adjustedWincacheRecords = getModeAdjustedWincacheRecords(
+      rateData.wincacheRecords,
+      selectedRateMode,
+      moveConfig.wincache
+    );
+    const adjustedWincacheData = getModeAdjustedWincacheRecords(
+      rateData.wincacheData,
+      selectedRateMode,
+      moveConfig.wincache
+    );
 
     return {
       ...rateData,
       baseRate: adjustedBaseRate,
       avrlRate: adjustedAvrlRate,
+      datLow: getFieldValue('datLow', rateData.datLow),
+      datRate: getFieldValue('datRate', rateData.datRate),
+      datHigh: getFieldValue('datHigh', rateData.datHigh),
       base_rate: adjustedBaseRate,
       avrl_rate: adjustedAvrlRate,
-      bid_type: formatRateModeLabel(selectedRateMode)
+      bid_type: formatRateModeLabel(selectedRateMode),
+      rateModeMoveConfig: moveConfig,
+      ...(Array.isArray(adjustedWincacheRecords) ? { wincacheRecords: adjustedWincacheRecords } : {}),
+      ...(Array.isArray(adjustedWincacheData) ? { wincacheData: adjustedWincacheData } : {})
     };
   }
 
@@ -1194,23 +1430,142 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     return Array.isArray(records) ? records : [];
   }
 
-  function getRenderableWincacheRecords(rateData, selectedWeekBucket = null) {
+  function normalizeWincacheWeekTag(value) {
+    const tag = String(value || '').trim();
+    if (!tag) return '';
+    if (/^w/i.test(tag)) return tag.toUpperCase();
+    const numeric = Number(tag);
+    return Number.isFinite(numeric) ? `W0-${numeric}` : tag.toUpperCase();
+  }
+
+  function getSelectedWincacheWeekTags(selectedWeekTags) {
+    if (Array.isArray(selectedWeekTags)) {
+      return selectedWeekTags
+        .map(normalizeWincacheWeekTag)
+        .filter(Boolean);
+    }
+
+    const singleWeekTag = normalizeWincacheWeekTag(selectedWeekTags);
+    return singleWeekTag ? [singleWeekTag] : [];
+  }
+
+  function getSelectedWincacheWeekBuckets(selectedWeekBuckets) {
+    return getSelectedWincacheWeekTags(selectedWeekBuckets);
+  }
+
+  function parseWincacheDisplayWeekRange(rangeText, baseYear) {
+    const normalizedRange = String(rangeText || '')
+      .trim()
+      .replace(/[–—]/g, '-')
+      .replace(/\s+/g, ' ');
+    const match = normalizedRange.match(/^([A-Za-z]{3})\s+(\d{1,2})-([A-Za-z]{3})?\s*(\d{1,2})$/);
+    if (!match) return null;
+
+    const startMonth = match[1];
+    const startDay = match[2];
+    const endMonth = match[3] || startMonth;
+    const endDay = match[4];
+    let start = new Date(`${startMonth} ${startDay}, ${baseYear} 00:00:00`);
+    let end = new Date(`${endMonth} ${endDay}, ${baseYear} 23:59:59`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+    if (end.getTime() < start.getTime()) {
+      end = new Date(`${endMonth} ${endDay}, ${baseYear + 1} 23:59:59`);
+    }
+    return { start: start.getTime(), end: end.getTime() };
+  }
+
+  function getWincacheRecordWeekTagFromAnalytics(record, rateData) {
+    const pickupDate = record?.pickup_date ? new Date(`${record.pickup_date}T00:00:00`) : null;
+    if (!pickupDate || Number.isNaN(pickupDate.getTime())) return '';
+    const options = getWincacheFilterBuckets(rateData);
+    for (const option of options) {
+      const parsedRange = parseWincacheDisplayWeekRange(option.title, pickupDate.getFullYear());
+      if (!parsedRange) continue;
+      if (pickupDate.getTime() >= parsedRange.start && pickupDate.getTime() <= parsedRange.end) {
+        return option.tag;
+      }
+    }
+    return '';
+  }
+
+  function getWincacheRecordWeekTag(record, rateData = null) {
+    const explicitTag = normalizeWincacheWeekTag(record?.week_tag || record?.weekTag || record?.week_bucket_tag);
+    if (explicitTag) return explicitTag;
+    const apiWeekOptions = rateData?.wincacheWeekFilterOptions
+      || rateData?.wincacheAnalytics?.week_filter
+      || rateData?.analytics?.week_filter;
+    const hasApiWeekBuckets = Array.isArray(apiWeekOptions) && apiWeekOptions.length > 0;
+    const analyticsTag = rateData ? getWincacheRecordWeekTagFromAnalytics(record, rateData) : '';
+    if (analyticsTag) return analyticsTag;
+    if (hasApiWeekBuckets) return '';
+    const pickupDate = record?.pickup_date ? new Date(`${record.pickup_date}T00:00:00`) : null;
+    if (pickupDate && !Number.isNaN(pickupDate.getTime())) {
+      const currentWeekStart = getWeekStartDate(new Date());
+      const pickupWeekStart = getWeekStartDate(pickupDate);
+      const diffWeeks = Math.floor((currentWeekStart.getTime() - pickupWeekStart.getTime()) / (7 * 86400000));
+      if (diffWeeks >= 0) return diffWeeks === 0 ? 'W0' : `W0-${diffWeeks}`;
+    }
+    const bucket = Number(record?.week_bucket);
+    if (!Number.isFinite(bucket) || bucket <= 0) return '';
+    return bucket === 1 ? 'W0' : `W0-${bucket - 1}`;
+  }
+
+  function getWeekStartDate(date) {
+    const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const day = d.getDay();
+    const diffToMonday = (day + 6) % 7;
+    d.setDate(d.getDate() - diffToMonday);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+
+  function getRenderableWincacheRecords(rateData, selectedWeekBuckets = null) {
+    const selectedTags = getSelectedWincacheWeekTags(selectedWeekBuckets);
+    const hasExplicitSelection = Array.isArray(selectedWeekBuckets)
+      || Boolean(normalizeWincacheWeekTag(selectedWeekBuckets));
     return getWincacheRecords(rateData)
       .map((record, index) => ({
         record,
         index,
-        amount: Number(record?.allin_amount_broker),
-        weekBucket: Number(record?.week_bucket)
+        amount: getWincacheGraphAmount(record),
+        weekBucket: Number(record?.week_bucket),
+        weekTag: getWincacheRecordWeekTag(record, rateData)
       }))
       .filter(item => Number.isFinite(item.amount) && item.amount > 0)
       .filter((item) => {
-        if (!Number.isFinite(selectedWeekBucket) || selectedWeekBucket <= 0) return true;
-        return Number.isFinite(item.weekBucket) && item.weekBucket > 0 && item.weekBucket <= selectedWeekBucket;
+        if (!hasExplicitSelection) return true;
+        if (!selectedTags.length) return false;
+        return item.weekTag && selectedTags.includes(item.weekTag);
       });
   }
 
   function getWincacheFilterBuckets(rateData) {
-    return [1, 2, 3, 4, 5, 6, 7];
+    const options = rateData?.wincacheWeekFilterOptions
+      || rateData?.wincacheAnalytics?.week_filter
+      || rateData?.analytics?.week_filter;
+    if (Array.isArray(options) && options.length) {
+      return options
+        .map((option, index) => ({
+          tag: normalizeWincacheWeekTag(option.week_tag || option.tag || option.value || option.weekBucket || option.week_bucket),
+          label: option.display_week || option.label || option.week_label || `Week ${index + 1}`,
+          title: option.display_week_range || option.title || '',
+          count: Number(option.count) || 0,
+          sortIndex: index
+        }))
+        .filter((option) => option.tag);
+    }
+
+    return [1, 2, 3, 4, 5, 6, 7].map((weekBucket) => ({
+      tag: weekBucket === 1 ? 'W0' : `W0-${weekBucket - 1}`,
+      label: `Week ${weekBucket}`,
+      title: '',
+      count: 0,
+      sortIndex: weekBucket - 1
+    }));
+  }
+
+  function getDefaultWincacheWeekTags(rateData) {
+    return getWincacheFilterBuckets(rateData).slice(0, 4).map((bucket) => bucket.tag);
   }
 
   function getWincacheFilterCounts(rateData) {
@@ -1218,26 +1573,25 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     const exactCounts = new Map();
 
     records.forEach((item) => {
-      if (!Number.isFinite(item.weekBucket) || item.weekBucket <= 0) return;
-      exactCounts.set(item.weekBucket, (exactCounts.get(item.weekBucket) || 0) + 1);
+      if (!item.weekTag) return;
+      exactCounts.set(item.weekTag, (exactCounts.get(item.weekTag) || 0) + 1);
     });
 
-    const cumulativeCounts = {};
-    let runningTotal = 0;
-    for (let weekBucket = 1; weekBucket <= 7; weekBucket += 1) {
-      runningTotal += exactCounts.get(weekBucket) || 0;
-      cumulativeCounts[weekBucket] = runningTotal;
-    }
+    const bucketCounts = {};
+    getWincacheFilterBuckets(rateData).forEach((option) => {
+      bucketCounts[option.tag] = Number.isFinite(option.count)
+        ? option.count
+        : (exactCounts.get(option.tag) || 0);
+    });
 
     return {
-      all: records.length,
-      cumulative: cumulativeCounts
+      all: getWincacheFilterBuckets(rateData).reduce((sum, option) => sum + (bucketCounts[option.tag] || 0), 0) || records.length,
+      buckets: bucketCounts
     };
   }
 
   function formatWincacheWeekFilterLabel(weekBucket) {
-    if (!Number.isFinite(weekBucket) || weekBucket <= 0) return 'All';
-    return `Week ${weekBucket}`;
+    return String(weekBucket || 'All');
   }
 
   function getResolvedWincacheDollarWidth(scaleMetrics, options = {}) {
@@ -1248,13 +1602,16 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       return dollarWidth;
     }
 
+    const maxAutoDollarWidth = Number.isFinite(options?.maxDollarWidth) && options.maxDollarWidth > 0
+      ? options.maxDollarWidth
+      : 25;
     const axisStep = Number(scaleMetrics?.labelStep);
     if (Number.isFinite(axisStep) && axisStep > 0) {
-      return Math.max(12, Math.min(axisStep * 0.18, axisStep * 0.45, 140));
+      return Math.max(12, Math.min(axisStep * 0.18, axisStep * 0.45, maxAutoDollarWidth));
     }
 
     const range = Math.max(1, Number(scaleMetrics?.range) || 1);
-    return Math.max(12, Math.min(range * 0.03, 120));
+    return Math.max(12, Math.min(range * 0.03, maxAutoDollarWidth));
   }
 
   function getWincacheBarConfig(scaleMetrics, options = {}) {
@@ -1265,15 +1622,37 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     const resolvedDollarWidth = getResolvedWincacheDollarWidth(scaleMetrics, options);
     const rawPixelWidth = (resolvedDollarWidth / range) * graphWidth;
     const hasExplicitDollarWidth = Number.isFinite(options?.dollarWidth) && options.dollarWidth > 0;
+    const minPixelWidth = Number.isFinite(options?.minPixelWidth) && options.minPixelWidth > 0
+      ? options.minPixelWidth
+      : 3;
     const pixelWidth = hasExplicitDollarWidth
-      ? Math.max(3, rawPixelWidth)
-      : Math.max(3, Math.min(rawPixelWidth, 18));
+      ? Math.max(minPixelWidth, rawPixelWidth)
+      : Math.max(minPixelWidth, Math.min(rawPixelWidth, 18));
+    const pxPerDollar = graphWidth / range;
+
+    console.log('[WinCache bar scale]', {
+      graphWidth,
+      minValue,
+      maxValue,
+      range,
+      labelStep: scaleMetrics?.labelStep,
+      resolvedDollarWidth,
+      rawPixelWidth,
+      pixelWidth,
+      minPixelWidth,
+      pxPerDollar,
+      reversedDollarWidthFromPixel: pixelWidth / pxPerDollar,
+      hasExplicitDollarWidth
+    });
 
     return {
       resolvedDollarWidth,
       pixelWidth,
+      rawPixelWidth,
+      minPixelWidth,
       color: options.color || 'rgba(34, 94, 45, 0.20)',
       height: Number.isFinite(options.height) ? options.height : 196,
+      enableClusterTooltip: options.enableClusterTooltip !== false,
       enableKeyboardNudge: options.enableKeyboardNudge === true,
       selectedColor: options.selectedColor || 'rgba(40, 133, 55, 0.42)'
     };
@@ -1293,6 +1672,13 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       .slice()
       .sort((a, b) => (Number.parseFloat(a.dataset.leftPct) || 0) - (Number.parseFloat(b.dataset.leftPct) || 0));
     let selectedBar = null;
+    const showNavigationLimitToast = (message) => {
+      if (typeof showToast === 'function') {
+        showToast(message, 1800);
+        return;
+      }
+      console.info(message);
+    };
 
     const setSelectedBar = (bar) => {
       if (selectedBar === bar) return;
@@ -1303,6 +1689,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         }
       }
       selectedBar = bar || null;
+      container._wincacheSelectedBar = selectedBar;
       if (selectedBar) {
         selectedBar.classList.add('is-selected');
         selectedBar.style.setProperty('--wincache-selected-color', config.selectedColor || 'rgba(40, 133, 55, 0.42)');
@@ -1333,6 +1720,10 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       } else if (event.key === 'ArrowRight' && currentIndex < orderedBars.length - 1) {
         setSelectedBar(orderedBars[currentIndex + 1]);
         orderedBars[currentIndex + 1].focus();
+      } else if (event.key === 'ArrowLeft') {
+        showNavigationLimitToast('No data to the left');
+      } else if (event.key === 'ArrowRight') {
+        showNavigationLimitToast('No data to the right');
       }
     };
 
@@ -1364,12 +1755,14 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       container.removeEventListener('mousedown', handleContainerPointerDown, true);
       bars.forEach((bar) => bar.classList.remove('is-selected'));
       selectedBar = null;
+      container._wincacheSelectedBar = null;
     };
   }
 
   function renderWincacheMarkers(container, rateData, scaleMetrics) {
-    const selectedWeekBucket = Number(rateData?.wincacheWeekFilter);
-    const records = getRenderableWincacheRecords(rateData, selectedWeekBucket);
+    const selectedWeekBuckets = getSelectedWincacheWeekBuckets(rateData?.wincacheWeekFilter);
+    container.dataset.wincacheWeekFilter = selectedWeekBuckets.join(',');
+    const records = getRenderableWincacheRecords(rateData, selectedWeekBuckets);
     const barOptions = rateData?.wincacheBarConfig || {};
     attachWincacheKeyboardNudge(container, [], {
       enableKeyboardNudge: barOptions.enableKeyboardNudge === true
@@ -1386,6 +1779,13 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       ...scaleMetrics,
       graphWidth
     }, barOptions);
+    const clusterHalfWidth = Math.max(0, Number(config.resolvedDollarWidth) || 0) / 2;
+    const getClusterRecordsForAmount = (amount) => {
+      if (!Number.isFinite(amount) || clusterHalfWidth <= 0) return [];
+      return records
+        .filter((candidate) => Number.isFinite(candidate.amount) && Math.abs(candidate.amount - amount) <= clusterHalfWidth)
+        .map((candidate) => candidate.record);
+    };
     const barBottom = Number(scaleMetrics.axisY) || 24;
     const barHeight = Math.max(72, Number(config.height) || 0);
     const renderedBars = [];
@@ -1404,6 +1804,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       bar.dataset.amount = String(item.amount);
       bar.dataset.weekBucket = String(item.record?.week_bucket || '');
       bar.dataset.dollarWidth = String(config.resolvedDollarWidth);
+      bar.dataset.rawPixelWidth = String(config.rawPixelWidth);
+      bar.dataset.minPixelWidth = String(config.minPixelWidth);
       bar._wincacheRecord = item.record;
       bar.setAttribute(
         'aria-label',
@@ -1412,14 +1814,28 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       bar.setAttribute('role', 'button');
       bar.tabIndex = 0;
 
-      const showTooltip = () => {
+      const showHoverTooltip = () => {
+        const selectedBar = container._wincacheSelectedBar;
+        if (selectedBar && selectedBar !== bar) return;
+        const clusterRecords = getClusterRecordsForAmount(item.amount);
+        if (config.enableClusterTooltip && clusterRecords.length > 1) {
+          showWincacheClusterTooltipForBar(bar, clusterRecords);
+          return;
+        }
         showWincacheTooltipForDot(bar, item.record);
       };
+      const showIndividualTooltip = () => {
+        showWincacheTooltipForDot(bar, item.record);
+      };
+      const hideTooltipIfNotSelected = () => {
+        if (container._wincacheSelectedBar) return;
+        hideGuestTooltip();
+      };
 
-      bar.addEventListener('mouseenter', showTooltip);
-      bar.addEventListener('focus', showTooltip);
-      bar.addEventListener('mouseleave', hideGuestTooltip);
-      bar.addEventListener('blur', hideGuestTooltip);
+      bar.addEventListener('mouseenter', showHoverTooltip);
+      bar.addEventListener('focus', showIndividualTooltip);
+      bar.addEventListener('mouseleave', hideTooltipIfNotSelected);
+      bar.addEventListener('blur', hideTooltipIfNotSelected);
 
       container.appendChild(bar);
       renderedBars.push(bar);
@@ -1428,7 +1844,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     attachWincacheKeyboardNudge(container, renderedBars, config);
   }
 
-  function buildContributionDataLabel(rateData, selectedWeekBucket, onChange) {
+  function buildContributionDataLabel(rateData, selectedWeekBuckets, onChange) {
     const label = document.createElement('div');
     label.className = 'avrl-wincache-label';
     const swatch = document.createElement('span');
@@ -1445,47 +1861,93 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       return label;
     }
 
-    const getSelectedCount = (weekBucket) => {
-      if (!Number.isFinite(weekBucket) || weekBucket <= 0) return counts.all;
-      return counts.cumulative[weekBucket] || 0;
+    const buckets = getWincacheFilterBuckets(rateData);
+    const normalizeSelection = (value) => {
+      const bucketTags = buckets.map((bucket) => bucket.tag);
+      if (value == null) return getDefaultWincacheWeekTags(rateData);
+      const selected = getSelectedWincacheWeekTags(value);
+      return Array.from(new Set(selected))
+        .filter((weekTag) => bucketTags.includes(weekTag))
+        .sort((a, b) => bucketTags.indexOf(a) - bucketTags.indexOf(b));
     };
+    const getSelectedCount = (weekBuckets) => {
+      const selected = normalizeSelection(weekBuckets);
+      return selected.reduce((sum, weekTag) => sum + (counts.buckets[weekTag] || 0), 0);
+    };
+    let currentSelectedBuckets = normalizeSelection(selectedWeekBuckets);
 
     const controls = document.createElement('div');
     controls.className = 'avrl-wincache-filter-group';
 
-    const allOption = document.createElement('label');
+    const allOption = document.createElement('button');
+    allOption.type = 'button';
     allOption.className = 'avrl-wincache-filter-option';
-    allOption.innerHTML = `
-      <input type="radio" name="avrl-wincache-filter" value="all" ${!Number.isFinite(selectedWeekBucket) || selectedWeekBucket <= 0 ? 'checked' : ''}>
-      <span>All</span>
-    `;
+    allOption.dataset.weekTag = 'all';
+    allOption.textContent = 'All';
     controls.appendChild(allOption);
 
-    getWincacheFilterBuckets(rateData).forEach((weekBucket) => {
-      const option = document.createElement('label');
+    buckets.forEach((bucket) => {
+      const option = document.createElement('button');
+      option.type = 'button';
       option.className = 'avrl-wincache-filter-option';
-      option.innerHTML = `
-        <input type="radio" name="avrl-wincache-filter" value="${weekBucket}" ${selectedWeekBucket === weekBucket ? 'checked' : ''}>
-        <span>${formatWincacheWeekFilterLabel(weekBucket)}</span>
-      `;
+      option.dataset.weekTag = bucket.tag;
+      if (bucket.title) option.title = bucket.title;
+      option.textContent = formatWincacheWeekFilterLabel(bucket.label);
       controls.appendChild(option);
     });
 
     const countLabel = document.createElement('span');
     countLabel.className = 'avrl-wincache-filter-count';
-    countLabel.textContent = `Count: ${getSelectedCount(selectedWeekBucket)}`;
-    controls.appendChild(countLabel);
+    countLabel.textContent = `Count: ${getSelectedCount(currentSelectedBuckets)}`;
 
-    controls.addEventListener('change', (event) => {
-      const input = event.target.closest('input[type="radio"]');
-      if (!input || typeof onChange !== 'function') return;
-      const nextValue = input.value === 'all' ? null : Number(input.value);
-      const resolvedValue = Number.isFinite(nextValue) && nextValue > 0 ? nextValue : null;
-      countLabel.textContent = `Count: ${getSelectedCount(resolvedValue)}`;
-      onChange(resolvedValue);
+    const syncButtons = () => {
+      controls.querySelectorAll('.avrl-wincache-filter-option').forEach((button) => {
+        if (button.dataset.weekTag === 'all') {
+          const isAllSelected = currentSelectedBuckets.length === buckets.length;
+          button.classList.toggle('is-active', isAllSelected);
+          button.setAttribute('aria-pressed', String(isAllSelected));
+          return;
+        }
+        const weekTag = normalizeWincacheWeekTag(button.dataset.weekTag);
+        const isSelected = currentSelectedBuckets.includes(weekTag);
+        button.classList.toggle('is-active', isSelected);
+        button.setAttribute('aria-pressed', String(isSelected));
+      });
+      countLabel.textContent = `Count: ${getSelectedCount(currentSelectedBuckets)}`;
+    };
+    syncButtons();
+
+    controls.addEventListener('click', (event) => {
+      const button = event.target.closest('.avrl-wincache-filter-option');
+      if (!button || typeof onChange !== 'function') return;
+
+      if (button.dataset.weekTag === 'all') {
+        currentSelectedBuckets = currentSelectedBuckets.length === buckets.length
+          ? []
+          : buckets.map((bucket) => bucket.tag);
+        syncButtons();
+        onChange(currentSelectedBuckets.slice());
+        return;
+      }
+
+      const weekBucket = normalizeWincacheWeekTag(button.dataset.weekTag);
+      const selected = new Set(currentSelectedBuckets);
+      if (selected.has(weekBucket)) {
+        selected.delete(weekBucket);
+      } else {
+        selected.add(weekBucket);
+      }
+
+      const bucketTags = buckets.map((bucket) => bucket.tag);
+      currentSelectedBuckets = Array.from(selected)
+        .filter((bucket) => bucketTags.includes(bucket))
+        .sort((a, b) => bucketTags.indexOf(a) - bucketTags.indexOf(b));
+      syncButtons();
+      onChange(currentSelectedBuckets.slice());
     });
 
     label.appendChild(controls);
+    label.appendChild(countLabel);
     return label;
   }
 
@@ -1598,7 +2060,8 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     sortable.forEach((item) => {
       const verticalOffset = rowOffsets[item.rowIndex] || 0;
       item.pill.style.bottom = `${item.baseBottom + verticalOffset}px`;
-      item.pill.style.zIndex = `${7 + item.rowIndex}`;
+      const zIndexPriority = Number.isFinite(item.zIndexPriority) ? item.zIndexPriority : 0;
+      item.pill.style.setProperty('z-index', `${7 + item.rowIndex + zIndexPriority}`, zIndexPriority ? 'important' : '');
       if (item.line) {
         const baseLineHeight = Number.parseFloat(item.line.dataset.baseHeightPx || item.line.style.height) || 0;
         if (!item.line.dataset.baseHeightPx && baseLineHeight > 0) {
@@ -1645,6 +2108,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     return Math.max(8, Math.round(minGap * 0.9));
   }
 
+
   function attachGraphMarkerTooltip(targetEl, title, value, color) {
     const showTooltip = () => showGraphMarkerTooltip(targetEl, { title, value, color });
     targetEl.addEventListener('mouseenter', showTooltip);
@@ -1677,7 +2141,9 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       ? Number(rateData.paTotal)
       : Math.max(0, avrlRate - baseRate);
     const compositionFloor = Math.max(0, baseRate - paTotal);
+    const compositionAllIn = baseRate + Math.max(0, paTotal);
     if (Number.isFinite(compositionFloor) && compositionFloor > 0) vals.push(compositionFloor);
+    if (Number.isFinite(compositionAllIn) && compositionAllIn > 0) vals.push(compositionAllIn);
 
     wincacheRecords.forEach((item) => {
       const allInBroker = Number(item?.amount);
@@ -1694,9 +2160,9 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     const vmin = Math.min(...vals);
     const vmax = Math.max(...vals);
     const spread = Math.max(100, vmax - vmin);
-    const padding = Math.ceil(spread * 0.4 / 25) * 25;
-    const minValue = Math.floor((vmin - padding) / 25) * 25;
-    const maxValue = Math.ceil((vmax + padding) / 25) * 25;
+    const padding = Math.ceil(spread * 0.4 / 50) * 50;
+    const minValue = Math.floor((vmin - padding) / 50) * 50;
+    const maxValue = Math.ceil((vmax + padding) / 50) * 50;
 
     return {
       minValue,
@@ -1733,7 +2199,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     labelsHost.style.bottom = `${layout.labelBottom}px`;
     labelsHost.style.height = '60px';
 
-    for (let v = Math.floor(minValue / 25) * 25; v <= Math.ceil(maxValue / 25) * 25; v += 25) {
+    for (let v = Math.floor(minValue / 50) * 50; v <= Math.ceil(maxValue / 50) * 50; v += 50) {
       const pct = ((v - minValue) / range) * 100;
       const tickH = (v % 200 === 0) ? layout.tickMax : (v % 100 === 0 ? 5 : 3);
       const tick = document.createElement('div');
@@ -1765,10 +2231,10 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
   function appendGuestStackedBar(container, rateData, minValue, range, barBottom) {
     const baseRate = Number(rateData.baseRate) || 0;
-    const avrlRate = Number(rateData.avrlRate) || 0;
     const paTotal = rateData.paTotal != null
       ? Number(rateData.paTotal)
       : (rateData.premiums || []).reduce((sum, premium) => sum + (+premium.amount || 0), 0);
+    const compositionEnd = baseRate + Math.max(0, paTotal);
 
     const bar = document.createElement('div');
     bar.className = 'avrl-bar';
@@ -1776,9 +2242,9 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     bar.style.height = `${GUEST_GRAPH_LAYOUT.barHeight}px`;
 
     const baseW = Math.max(0, Math.min(100, ((baseRate - minValue) / range) * 100));
-    const avrlW = Math.max(0, Math.min(100, ((avrlRate - minValue) / range) * 100));
-    const hasPremiumSegment = avrlRate > baseRate;
-    const actualPremW = hasPremiumSegment ? Math.max(0, avrlW - baseW) : 0;
+    const compositionW = Math.max(0, Math.min(100, ((compositionEnd - minValue) / range) * 100));
+    const hasPremiumSegment = compositionEnd > baseRate;
+    const actualPremW = hasPremiumSegment ? Math.max(0, compositionW - baseW) : 0;
     const baseSeg = document.createElement('div');
     baseSeg.className = 'avrl-base-seg avrl-graph-marker-hit';
     baseSeg.style.width = `${baseW}%`;
@@ -1817,7 +2283,6 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       line.style.left = `${pct}%`;
       line.style.bottom = `${GUEST_GRAPH_LAYOUT.axisBottom}px`;
       line.style.height = `${bandConfig.lineHeight}px`;
-      line.style.background = marker.color;
 
       const pill = document.createElement('div');
       pill.textContent = marker.label;
@@ -1847,8 +2312,6 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     line.style.left = `${pct}%`;
     line.style.bottom = `${GUEST_GRAPH_LAYOUT.axisBottom}px`;
     line.style.height = `${GUEST_GRAPH_LAYOUT.bidSubPillY - GUEST_GRAPH_LAYOUT.axisBottom - 3}px`;
-    line.style.background = '#e91e63';
-    line.style.zIndex = '4';
 
     const pill = document.createElement('div');
     pill.textContent = 'Bid Sub';
@@ -1867,6 +2330,63 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
     container.appendChild(line);
     container.appendChild(pill);
+  }
+
+  function collectMainGraphRangeValues(rateData) {
+    if (!rateData) return [];
+    const fp = rateData.respPkt || rateData;
+    const datLow = +rateData.datLow || 0;
+    const datHigh = +rateData.datHigh || 0;
+    const datRate = +rateData.datRate || 0;
+    const graphData = rateData.dat_contribution?.show_in_graph || {};
+    const datContributionLow = +(graphData.dat_contribution_low?.value ?? rateData.dat_contribution_low ?? fp["dat.rateview.yourRate.low_all_in_rate"] ?? 0);
+    const datContributionHigh = +(graphData.dat_contribution_high?.value ?? rateData.dat_contribution_high ?? fp["dat.rateview.yourRate.high_all_in_rate"] ?? 0);
+    const datContributionAvg = +(graphData.dat_contribution_avg?.value ?? rateData.dat_contribution_avg ?? fp["dat.rateview.yourRate.avg_all_in_rate"] ?? 0);
+    const baseRate = +rateData.baseRate || 0;
+    const avrlRate = +rateData.avrlRate || 0;
+    const paTotal = rateData.paTotal != null
+      ? +rateData.paTotal
+      : (rateData.premiums || []).reduce((s, p) => s + (+p.amount || 0), 0);
+    const values = [datLow, datRate, datHigh, baseRate, avrlRate];
+    const compositionFloor = Math.max(0, baseRate - paTotal);
+    const compositionAllIn = baseRate + Math.max(0, paTotal);
+
+    if (Number.isFinite(compositionFloor) && compositionFloor > 0) values.push(compositionFloor);
+    if (Number.isFinite(compositionAllIn) && compositionAllIn > 0) values.push(compositionAllIn);
+
+    getWincacheRecords(rateData).forEach(record => {
+      const allInBroker = getWincacheGraphAmount(record);
+      if (Number.isFinite(allInBroker) && allInBroker > 0) values.push(allInBroker);
+    });
+
+    Object.values(graphData).forEach(item => {
+      if (item.value && item.value !== -999999) values.push(item.value);
+    });
+    if (Object.keys(graphData).length === 0) {
+      values.push(datContributionLow, datContributionHigh, datContributionAvg);
+    }
+
+    return values
+      .map((value) => Number(value))
+      .filter((value) => Number.isFinite(value) && value > 0);
+  }
+
+  function getStableMainGraphAxisScale(rateData, originalRateMode, moveConfig, container, modalContent) {
+    const graphMeasureWidth = getGraphMeasureWidth(container, modalContent);
+    const values = [];
+    ['all-in', 'line-haul'].forEach((mode) => {
+      const adjustedData = getModeAdjustedRateData(rateData, originalRateMode, mode, moveConfig);
+      values.push(...collectMainGraphRangeValues(adjustedData));
+    });
+
+    const vmin = Math.min(...values);
+    const vmax = Math.max(...values);
+    return getAdaptiveAxisScale(
+      Number.isFinite(vmin) ? vmin : 0,
+      Number.isFinite(vmax) ? vmax : 100,
+      graphMeasureWidth,
+      { minLabelPx: 36, minLabels: 4, maxLabels: 20, padRatio: 0.08, labelFontPx: 13, labelRotationDeg: 30, labelGapPx: 8 }
+    );
   }
 
 
@@ -1897,26 +2417,12 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       ? +rateData.paTotal
       : (rateData.premiums || []).reduce((s, p) => s + (+p.amount || 0), 0);
 
-    const wincacheRecords = getWincacheRecords(rateData);
-    const vals = [datLow, datRate, datHigh, baseRate, avrlRate];
-    const compositionFloor = Math.max(0, baseRate - paTotal);
-    if (Number.isFinite(compositionFloor) && compositionFloor > 0) vals.push(compositionFloor);
-    wincacheRecords.forEach(record => {
-      const allInBroker = Number(record?.allin_amount_broker);
-      if (Number.isFinite(allInBroker) && allInBroker > 0) vals.push(allInBroker);
-    });
-    Object.values(graphData).forEach(item => {
-      if (item.value && item.value !== -999999) vals.push(item.value);
-    });
-    if (Object.keys(graphData).length === 0) {
-      vals.push(datContributionLow, datContributionHigh, datContributionAvg);
-    }
-
+    const vals = collectMainGraphRangeValues(rateData);
     if (bidSub != null) vals.push(bidSub);
     const vmin = Math.min(...vals.filter(v => v > 0));
     const vmax = Math.max(...vals);
     const graphMeasureWidth = getGraphMeasureWidth(container, modalContent);
-    const axisScale = getAdaptiveAxisScale(
+    const axisScale = rateData.graphAxisScale || getAdaptiveAxisScale(
       vmin,
       vmax,
       graphMeasureWidth,
@@ -1992,14 +2498,15 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     bar.className = 'avrl-bar';
     bar.style.bottom = `${BAR_Y}px`;
     bar.style.height = `${BAR_H}px`;
+    const compositionEnd = baseRate + Math.max(0, paTotal);
     const baseW = Math.max(0, Math.min(100, ((baseRate - minValue) / range) * 100));
-    const avrlW = Math.max(0, Math.min(100, ((avrlRate - minValue) / range) * 100));
-    bar.style.width = `${Math.max(0, Math.min(100, avrlW))}%`;
-    const hasPremiumSegment = avrlRate > baseRate;
-    const actualPremW = hasPremiumSegment ? Math.max(0, avrlW - baseW) : 0;
-    const baseSegW = avrlW > 0 ? (baseW / avrlW) * 100 : 0;
-    const premSegLeft = avrlW > 0 ? (baseW / avrlW) * 100 : 0;
-    const premSegW = avrlW > 0 ? (actualPremW / avrlW) * 100 : 0;
+    const compositionW = Math.max(0, Math.min(100, ((compositionEnd - minValue) / range) * 100));
+    bar.style.width = `${Math.max(0, Math.min(100, compositionW))}%`;
+    const hasPremiumSegment = compositionEnd > baseRate;
+    const actualPremW = hasPremiumSegment ? Math.max(0, compositionW - baseW) : 0;
+    const baseSegW = compositionW > 0 ? (baseW / compositionW) * 100 : 0;
+    const premSegLeft = compositionW > 0 ? (baseW / compositionW) * 100 : 0;
+    const premSegW = compositionW > 0 ? (actualPremW / compositionW) * 100 : 0;
     const baseSeg = document.createElement('div');
     baseSeg.className = 'avrl-base-seg avrl-graph-marker-hit';
     baseSeg.style.width = `${Math.max(0, Math.min(100, baseSegW))}%`;
@@ -2056,7 +2563,6 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       line.style.left = `${pct}%`;
       line.style.bottom = `${AXIS_Y}px`;
       line.style.height = `${DAT_LINE_H}px`;
-      line.style.background = 'rgba(92, 108, 124, 0.72)';
 
       const pill = document.createElement('div');
       pill.className = 'avrl-marker-square avrl-graph-marker-hit';
@@ -2088,6 +2594,7 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
         anchorPct: pct,
         anchorValue: Number(m.v),
         datOrder: Number(m.v),
+        zIndexPriority: shortLabels.some((label) => String(label).toLowerCase().includes('avg')) ? 30 : 0,
         estimatedWidth: estimateMainDatBadgeWidth(shortLabels, m.v),
         collisionWidthFactor: 0.76,
         collisionValueThreshold: datOnlyCollisionThreshold
@@ -2102,8 +2609,6 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
       bLine.style.left = `${pct}%`;
       bLine.style.bottom = `${AXIS_Y}px`;
       bLine.style.height = `${BIDSUB_PILL_Y - AXIS_Y + 1}px`;
-      bLine.style.background = 'rgba(92, 108, 124, 0.72)';
-      bLine.style.zIndex = '4';
 
       const bPill = document.createElement('div');
       bPill.className = 'avrl-marker-pill avrl-graph-marker-hit';
@@ -2414,25 +2919,37 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
     populateReasonList(list, rateData);
 
-    infoIcon.addEventListener('mouseenter', function () {
+    let hideTimer = null;
+    const showModal = () => {
+      clearTimeout(hideTimer);
       overlay.style.display = 'block';
-    });
-    infoIcon.addEventListener('mouseleave', function () {
-      setTimeout(function () {
+    };
+    const scheduleHideModal = () => {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
         if (!modal.matches(':hover') && !infoIcon.matches(':hover')) {
           overlay.style.display = 'none';
         }
-      }, 100);
+      }, 500);
+    };
+
+    infoIcon.addEventListener('mouseenter', function () {
+      showModal();
+    });
+    infoIcon.addEventListener('mouseleave', function () {
+      scheduleHideModal();
     });
 
-
-    overlay.addEventListener('mouseenter', function () {
-      overlay.style.display = 'block';
+    modal.addEventListener('mouseenter', function () {
+      showModal();
     });
-    overlay.addEventListener('mouseleave', function () {
-      overlay.style.display = 'none';
+    modal.addEventListener('mouseleave', function () {
+      scheduleHideModal();
     });
 
+    modal.addEventListener('contextmenu', function (event) {
+      event.stopPropagation();
+    }, true);
   }
 
 
@@ -2546,8 +3063,9 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 
     // Top Info Block (AVRL-Glass Rate + Bid Type)
     const originalRateMode = normalizeRateMode(rateData.bid_type);
+    const graphSourceRateData = getInitialLinehaulAdjustedRateData(rateData, originalRateMode);
     let selectedRateMode = originalRateMode;
-    let selectedWincacheWeekBucket = null;
+    let selectedWincacheWeekBuckets = null;
     var header_temp = document.createElement('div');
     header_temp.id = 'avrl-rate-header_main';
     const headerLeft = document.createElement('div');
@@ -2585,12 +3103,11 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     if (laneLabel) {
       headerLeft.appendChild(laneLabel);
     }
-    const contributionLabel = buildContributionDataLabel(rateData, selectedWincacheWeekBucket, (nextWeekBucket) => {
-      selectedWincacheWeekBucket = nextWeekBucket;
+    const contributionLabel = buildContributionDataLabel(graphSourceRateData, selectedWincacheWeekBuckets, (nextWeekBuckets) => {
+      selectedWincacheWeekBuckets = getSelectedWincacheWeekTags(nextWeekBuckets);
       renderHeaderAndGraphForMode();
     });
     contributionLabel.classList.add('avrl-wincache-label-header');
-    headerLeft.appendChild(contributionLabel);
     header_temp.appendChild(headerLeft);
 
     var fuel_base_container = document.createElement('div');
@@ -2663,15 +3180,17 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     header_temp.appendChild(fuel_base_container);
 
     graphContainer.appendChild(header_temp);
+    graphContainer.appendChild(contributionLabel);
 
     glassRateValueEl.addEventListener('click', () => {
-      const text = glassRateValueEl.textContent;
-      navigator.clipboard.writeText(text).then(() => {
+      const text = (glassRateValueEl.textContent || '').trim();
+      const copyValue = text.replace(/[$,\s]/g, '');
+      navigator.clipboard.writeText(copyValue).then(() => {
         if (typeof showToast === 'function') {
-          showToast(`Rate copied: ${text}`);
+          showToast(`Rate copied: ${copyValue}`);
         } else {
           const t = document.createElement('div');
-          t.textContent = `Rate copied: ${text}`;
+          t.textContent = `Rate copied: ${copyValue}`;
           t.className = 'avrl-toast';
           document.body.appendChild(t);
           setTimeout(() => t.remove(), 2000);
@@ -2683,13 +3202,27 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     const rangeBarContainer = document.createElement('div');
     rangeBarContainer.className = 'range-bar-container';
     graphContainer.appendChild(rangeBarContainer);
+    const rateModeMoveConfig = getRateModeMoveConfig(graphSourceRateData);
+    let stableGraphAxisScale = null;
 
     const getDisplayRateData = () => ({
-      ...getModeAdjustedRateData(rateData, originalRateMode, selectedRateMode),
-      wincacheWeekFilter: selectedWincacheWeekBucket
+      ...getModeAdjustedRateData(graphSourceRateData, originalRateMode, selectedRateMode, rateModeMoveConfig),
+      graphAxisScale: stableGraphAxisScale,
+      wincacheWeekFilter: Array.isArray(selectedWincacheWeekBuckets)
+        ? selectedWincacheWeekBuckets.slice()
+        : getDefaultWincacheWeekTags(graphSourceRateData)
     });
 
     const renderHeaderAndGraphForMode = () => {
+      if (!stableGraphAxisScale) {
+        stableGraphAxisScale = getStableMainGraphAxisScale(
+          graphSourceRateData,
+          originalRateMode,
+          rateModeMoveConfig,
+          rangeBarContainer,
+          modalContent
+        );
+      }
       const displayRateData = getDisplayRateData();
       glassRateValueEl.textContent = formatUSD(displayRateData.avrlRate);
       bidTypeDisplayEl.textContent = `[${formatRateModeLabel(selectedRateMode)}]`;
@@ -3186,6 +3719,87 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     return getSelectionFromWindow(window);
   }
 
+  function clearSelectionFromWindow(targetWindow = window) {
+    try {
+      const selection = targetWindow.getSelection ? targetWindow.getSelection() : null;
+      if (selection) {
+        if (selection.empty) {
+          selection.empty();
+        } else if (selection.removeAllRanges) {
+          selection.removeAllRanges();
+        }
+      } else if (targetWindow.document?.selection) {
+        targetWindow.document.selection.empty();
+      }
+
+      const frames = targetWindow.document?.querySelectorAll?.('iframe, frame') || [];
+      frames.forEach((frame) => {
+        try {
+          if (frame.id === 'avrl-glass-iframe') return;
+          if (frame.contentWindow) {
+            clearSelectionFromWindow(frame.contentWindow);
+          }
+        } catch {
+          // Cross-origin frames are cleared by their own injected content script.
+        }
+      });
+    } catch {
+      // Some pages/frames block selection access; ignore and continue.
+    }
+  }
+
+  function clearCurrentPageSelection() {
+    clearSelectionFromWindow(window);
+
+    if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+      try {
+        document.activeElement.setSelectionRange(
+          document.activeElement.selectionEnd,
+          document.activeElement.selectionEnd
+        );
+      } catch {
+        // Ignore input types that do not support selection ranges.
+      }
+    }
+  }
+
+  function postSelectedTextToGlass(selectedText) {
+    const iframe = document.getElementById('avrl-glass-iframe');
+    if (iframe && iframe.contentWindow) {
+      iframe.contentWindow.postMessage({
+        source: 'avrl-glass-content-script',
+        action: 'selected-text-response',
+        text: selectedText || ''
+      }, '*');
+    }
+  }
+
+  let lastSelectionUpdateText = '';
+  let lastSelectionUpdateAt = 0;
+  let selectionUpdateTimer = null;
+
+  function reportCurrentSelectionToBackground() {
+    clearTimeout(selectionUpdateTimer);
+    selectionUpdateTimer = setTimeout(() => {
+      const selectedText = getSelectedTextEverywhere().toString().trim();
+      if (!selectedText) return;
+
+      const now = Date.now();
+      if (selectedText === lastSelectionUpdateText && now - lastSelectionUpdateAt < 500) return;
+      lastSelectionUpdateText = selectedText;
+      lastSelectionUpdateAt = now;
+      logSelection("SEND_SELECTION_TO_BACKGROUND", { text: selectedText });
+      safeRuntimeSendMessage({
+        action: 'avrl.selection.update',
+        text: selectedText
+      });
+    }, 120);
+  }
+
+  document.addEventListener('selectionchange', reportCurrentSelectionToBackground, true);
+  document.addEventListener('mouseup', reportCurrentSelectionToBackground, true);
+  document.addEventListener('keyup', reportCurrentSelectionToBackground, true);
+
 
 
   window.addEventListener('message', function (event) {
@@ -3193,28 +3807,18 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
     if (event.data && event.data.source === 'avrl-glass-bridge') {
       if (event.data.action === 'get-selected-text') {
         console.log("get-selected-text")
-        const selectedText = getSelectedTextEverywhere().toString().trim();
-        console.log(selectedText)
-        // Find the iframe and send the selected text to it
-        const iframe = document.getElementById('avrl-glass-iframe');
-        if (iframe && iframe.contentWindow) {
-          iframe.contentWindow.postMessage({
-            source: 'avrl-glass-content-script',
-            action: 'selected-text-response',
-            text: selectedText
-          }, '*');
-        }
+        safeRuntimeSendMessage({
+          action: 'get-selected-text-from-active-tab'
+        }, (response) => {
+          const selectedText = (response?.text || getSelectedTextEverywhere() || '').toString().trim();
+          console.log(selectedText)
+          postSelectedTextToGlass(selectedText);
+        });
       } else if (event.data.action === 'clear-selection') {
-        // Clear the text selection on the main page
-        if (window.getSelection) {
-          if (window.getSelection().empty) {  // Chrome
-            window.getSelection().empty();
-          } else if (window.getSelection().removeAllRanges) {  // Firefox
-            window.getSelection().removeAllRanges();
-          }
-        } else if (document.selection) {  // IE
-          document.selection.empty();
-        }
+        clearCurrentPageSelection();
+        lastSelectionUpdateText = '';
+        lastSelectionUpdateAt = 0;
+        safeRuntimeSendMessage({ action: 'clear-selection-from-active-tab' });
       } else if (event.data.action === 'keyboard-shortcut') {
         // Handle keyboard shortcuts forwarded from iframe
         const key = event.data.key;
@@ -3291,178 +3895,178 @@ if (window.location.href.includes("glass.1avrl.com/render_page_to_user")) {
 // Content scripts and page scripts have SEPARATE window objects (isolated worlds)
 // But they SHARE the DOM! So we use DOM events to communicate.
 
-(function () {
-  console.log('[AVRL-Glass Test Bridge] Initializing...');
+// (function () {
+//   console.log('[AVRL-Glass Test Bridge] Initializing...');
 
-  // Function to create and inject the test bridge
-  function createTestBridge() {
-    // Check if bridge already exists
-    if (document.getElementById('__avrl-glass-test-bridge__')) {
-      console.log('[AVRL-Glass Test Bridge] Bridge already exists');
-      return;
-    }
+//   // Function to create and inject the test bridge
+//   function createTestBridge() {
+//     // Check if bridge already exists
+//     if (document.getElementById('__avrl-glass-test-bridge__')) {
+//       console.log('[AVRL-Glass Test Bridge] Bridge already exists');
+//       return;
+//     }
+//     console.log(document.body)
+//     console.log('[AVRL-Glass Test Bridge] Creating bridge element...');
 
-    console.log('[AVRL-Glass Test Bridge] Creating bridge element...');
+//     // Create a hidden element to use as event bridge
+//     const testBridge = document.createElement('div');
+//     testBridge.id = '__avrl-glass-test-bridge__';
 
-    // Create a hidden element to use as event bridge
-    const testBridge = document.createElement('div');
-    testBridge.id = '__avrl-glass-test-bridge__';
+//     // Append to body
+//     document.body.appendChild(testBridge);
 
-    // Append to body
-    document.body.appendChild(testBridge);
+//     console.log('[AVRL-Glass Test Bridge] Bridge element created and appended to body');
 
-    console.log('[AVRL-Glass Test Bridge] Bridge element created and appended to body');
+//     // Listen for test commands via custom events
+//     testBridge.addEventListener('avrl-test-command', (event) => {
+//       const { action, data } = event.detail || {};
+//       console.log('[AVRL-Glass Test Bridge] Received command:', action, data);
 
-    // Listen for test commands via custom events
-    testBridge.addEventListener('avrl-test-command', (event) => {
-      const { action, data } = event.detail || {};
-      console.log('[AVRL-Glass Test Bridge] Received command:', action, data);
+//       let result = { success: false, error: 'Unknown action' };
 
-      let result = { success: false, error: 'Unknown action' };
+//       try {
+//         switch (action) {
+//           case 'trigger-popup':
+//             // Execute the EXACT same logic as Alt+T or clicking popup
+//             if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+//               chrome.storage.local.get(['glass_active_account'], function (result) {
+//                 console.log('[Test Bridge] Storage result:', result);
 
-      try {
-        switch (action) {
-          case 'trigger-popup':
-            // Execute the EXACT same logic as Alt+T or clicking popup
-            if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-              chrome.storage.local.get(['glass_active_account'], function (result) {
-                console.log('[Test Bridge] Storage result:', result);
+//                 if (result && result.glass_active_account) {
+//                   // Account configured - toggle iframe
+//                   console.log('[Test Bridge] Account found, toggling iframe');
 
-                if (result && result.glass_active_account) {
-                  // Account configured - toggle iframe
-                  console.log('[Test Bridge] Account found, toggling iframe');
+//                   if (document.querySelectorAll("#avrl-glass-iframe").length > 1) {
+//                     document.querySelectorAll("#avrl-glass-iframe")[0].remove();
+//                   }
 
-                  if (document.querySelectorAll("#avrl-glass-iframe").length > 1) {
-                    document.querySelectorAll("#avrl-glass-iframe")[0].remove();
-                  }
+//                   const iframe = document.getElementById('avrl-glass-iframe');
+//                   if (iframe) {
+//                     iframe.contentWindow.postMessage({
+//                       source: 'avrl-glass-content-script',
+//                       action: 'check-config-loaded'
+//                     }, '*');
+//                   }
 
-                  const iframe = document.getElementById('avrl-glass-iframe');
-                  if (iframe) {
-                    iframe.contentWindow.postMessage({
-                      source: 'avrl-glass-content-script',
-                      action: 'check-config-loaded'
-                    }, '*');
-                  }
+//                   // Call toggleIframe function
+//                   if (typeof toggleIframe === 'function') {
+//                     toggleIframe();
+//                   } else {
+//                     console.warn('[Test Bridge] toggleIframe function not found');
+//                   }
 
-                  // Call toggleIframe function
-                  if (typeof toggleIframe === 'function') {
-                    toggleIframe();
-                  } else {
-                    console.warn('[Test Bridge] toggleIframe function not found');
-                  }
+//                 } else {
+//                   // No account - open login page
+//                   console.log('[Test Bridge] No account found, opening login page');
 
-                } else {
-                  // No account - open login page
-                  console.log('[Test Bridge] No account found, opening login page');
+//                   if (typeof showToast === 'function') {
+//                     showToast('Config not found Please select an account', 3000);
+//                   }
 
-                  if (typeof showToast === 'function') {
-                    showToast('Config not found Please select an account', 3000);
-                  }
+//                   // Use background script to open login page and store current tab ID
+//                   safeRuntimeSendMessage({
+//                     action: 'open-login-page',
+//                     url: 'https://glass.1avrl.com/render_page_to_user'
+//                   }, (response) => {
+//                     if (response && response.success) {
+//                       console.log('[Test Bridge] Login page opened, origin tab stored:', response.originTabId);
+//                     }
+//                   });
+//                 }
+//               });
 
-                  // Use background script to open login page and store current tab ID
-                  safeRuntimeSendMessage({
-                    action: 'open-login-page',
-                    url: 'https://glass.1avrl.com/render_page_to_user'
-                  }, (response) => {
-                    if (response && response.success) {
-                      console.log('[Test Bridge] Login page opened, origin tab stored:', response.originTabId);
-                    }
-                  });
-                }
-              });
+//               result = { success: true, action: 'trigger-popup', triggered: true };
+//             } else {
+//               result = { success: false, error: 'Chrome storage not available' };
+//             }
+//             break;
 
-              result = { success: true, action: 'trigger-popup', triggered: true };
-            } else {
-              result = { success: false, error: 'Chrome storage not available' };
-            }
-            break;
+//           case 'get-iframe-info':
+//             const iframe = document.getElementById('avrl-glass-iframe');
+//             if (iframe) {
+//               result = {
+//                 success: true,
+//                 action: 'get-iframe-info',
+//                 iframe: {
+//                   id: iframe.id,
+//                   src: iframe.src,
+//                   visible: iframe.offsetParent !== null,
+//                   width: iframe.offsetWidth,
+//                   height: iframe.offsetHeight
+//                 }
+//               };
+//             } else {
+//               result = { success: false, action: 'get-iframe-info', error: 'Iframe not found' };
+//             }
+//             break;
 
-          case 'get-iframe-info':
-            const iframe = document.getElementById('avrl-glass-iframe');
-            if (iframe) {
-              result = {
-                success: true,
-                action: 'get-iframe-info',
-                iframe: {
-                  id: iframe.id,
-                  src: iframe.src,
-                  visible: iframe.offsetParent !== null,
-                  width: iframe.offsetWidth,
-                  height: iframe.offsetHeight
-                }
-              };
-            } else {
-              result = { success: false, action: 'get-iframe-info', error: 'Iframe not found' };
-            }
-            break;
+//           case 'is-iframe-visible':
+//             const iframeCheck = document.getElementById('avrl-glass-iframe');
+//             result = {
+//               success: true,
+//               action: 'is-iframe-visible',
+//               visible: iframeCheck && iframeCheck.offsetParent !== null
+//             };
+//             break;
 
-          case 'is-iframe-visible':
-            const iframeCheck = document.getElementById('avrl-glass-iframe');
-            result = {
-              success: true,
-              action: 'is-iframe-visible',
-              visible: iframeCheck && iframeCheck.offsetParent !== null
-            };
-            break;
+//           case 'ping':
+//             result = {
+//               success: true,
+//               action: 'ping',
+//               message: 'pong',
+//               timestamp: Date.now()
+//             };
+//             break;
 
-          case 'ping':
-            result = {
-              success: true,
-              action: 'ping',
-              message: 'pong',
-              timestamp: Date.now()
-            };
-            break;
+//           case 'clear-account':
+//             // Clear stored account to test "no account" scenario
+//             chrome.storage.local.remove(['glass_active_account'], () => {
+//               console.log('[Test Bridge] Account cleared');
+//             });
+//             result = {
+//               success: true,
+//               action: 'clear-account',
+//               cleared: true
+//             };
+//             break;
 
-          case 'clear-account':
-            // Clear stored account to test "no account" scenario
-            chrome.storage.local.remove(['glass_active_account'], () => {
-              console.log('[Test Bridge] Account cleared');
-            });
-            result = {
-              success: true,
-              action: 'clear-account',
-              cleared: true
-            };
-            break;
+//           default:
+//             result = { success: false, error: `Unknown action: ${action}` };
+//         }
+//       } catch (error) {
+//         result = { success: false, error: error.message };
+//       }
 
-          default:
-            result = { success: false, error: `Unknown action: ${action}` };
-        }
-      } catch (error) {
-        result = { success: false, error: error.message };
-      }
+//       // Store result in a data attribute for the page to read
+//       testBridge.setAttribute('data-test-result', JSON.stringify(result));
 
-      // Store result in a data attribute for the page to read
-      testBridge.setAttribute('data-test-result', JSON.stringify(result));
+//       // Dispatch response event
+//       const responseEvent = new CustomEvent('avrl-test-response', {
+//         detail: result
+//       });
+//       testBridge.dispatchEvent(responseEvent);
 
-      // Dispatch response event
-      const responseEvent = new CustomEvent('avrl-test-response', {
-        detail: result
-      });
-      testBridge.dispatchEvent(responseEvent);
+//       console.log('[AVRL-Glass Test Bridge] Response sent:', result);
+//     });
 
-      console.log('[AVRL-Glass Test Bridge] Response sent:', result);
-    });
+//     // Mark bridge as ready
+//     testBridge.setAttribute('data-ready', 'true');
 
-    // Mark bridge as ready
-    testBridge.setAttribute('data-ready', 'true');
+//     console.log('[AVRL-Glass Test Bridge] Ready! Extension can now be controlled via DOM events.');
+//     console.log('[AVRL-Glass Test Bridge] Available actions: trigger-popup, get-iframe-info, is-iframe-visible, ping, clear-account');
+//   }
 
-    console.log('[AVRL-Glass Test Bridge] Ready! Extension can now be controlled via DOM events.');
-    console.log('[AVRL-Glass Test Bridge] Available actions: trigger-popup, get-iframe-info, is-iframe-visible, ping, clear-account');
-  }
+//   // Wait for DOM to be ready before creating bridge
+//   if (document.body) {
+//     // DOM already ready
+//     createTestBridge();
+//   } else if (document.readyState === 'loading') {
+//     // DOM not ready yet, wait for DOMContentLoaded
+//     console.log('[AVRL-Glass Test Bridge] Waiting for DOMContentLoaded...');
+//     document.addEventListener('DOMContentLoaded', createTestBridge);
+//   } else {
+//     // DOM is interactive or complete
+//     createTestBridge();
+//   }
 
-  // Wait for DOM to be ready before creating bridge
-  if (document.body) {
-    // DOM already ready
-    createTestBridge();
-  } else if (document.readyState === 'loading') {
-    // DOM not ready yet, wait for DOMContentLoaded
-    console.log('[AVRL-Glass Test Bridge] Waiting for DOMContentLoaded...');
-    document.addEventListener('DOMContentLoaded', createTestBridge);
-  } else {
-    // DOM is interactive or complete
-    createTestBridge();
-  }
-
-})();
+// })();

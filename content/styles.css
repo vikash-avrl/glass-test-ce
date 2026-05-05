@@ -317,7 +317,7 @@ button {
   background: rgba(0, 0, 0, 0.45);
   display: none;
   z-index: 2147483647;
-  cursor: pointer;
+  pointer-events: none;
   height: 0px;
   width: 0px;
 
@@ -348,6 +348,7 @@ button {
 
   display: flex;
   flex-direction: column;
+  pointer-events: auto;
 }
 
 /* ===============================
@@ -874,20 +875,20 @@ button {
   height: 32px !important;
 }
 
-.rate-graph-header {
+#avrl-rate-graph-modal .rate-graph-header {
   margin-bottom: 5px !important;
   padding-bottom: 5px !important;
   border-bottom: 2px solid #045d69 !important;
 }
 
-.rate-graph-title {
+#avrl-rate-graph-modal .rate-graph-title {
   font-size: 20px !important;
   color: #045d69 !important;
   margin: 0 !important;
   font-weight: 700 !important;
 }
 
-.rate-graph-container {
+#avrl-rate-graph-modal .rate-graph-container {
   margin: 15px 0 !important;
   padding: 20px !important;
   background: #fcfcfc !important;
@@ -898,15 +899,22 @@ button {
   box-sizing: border-box !important;
 }
 
-.rate-graph-main-title {
+#avrl-rate-graph-modal .rate-graph-main-title {
   font-size: 23px !important;
   font-weight: 600 !important;
-  margin-bottom: 20px !important;
+  margin: 0 auto 20px auto !important;
   color: #333 !important;
   text-align: center !important;
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  line-height: 1.25 !important;
 }
 
-.rate-graph-top-info {
+#avrl-rate-graph-modal .rate-graph-top-info {
   display: flex;
   justify-content: flex-start;
   align-items: center;
@@ -916,13 +924,13 @@ button {
   gap: 15px;
 }
 
-.rate-graph-label-small {
+#avrl-rate-graph-modal .rate-graph-label-small {
   font-size: 11px;
   font-weight: 600;
   color: #03363d;
 }
 
-.rate-graph-bid-type {
+#avrl-rate-graph-modal .rate-graph-bid-type {
   font-size: 14px;
   color: #757575;
 }
@@ -948,6 +956,7 @@ button {
   border-radius: 10px;
   padding: 9px 10px;
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.65);
+  min-width: 154px;
 }
 
 .stack-item {
@@ -956,7 +965,8 @@ button {
   align-items: baseline;
   gap: 10px;
   font-family: 'Consolas', 'Menlo', monospace;
-  width: 108px;
+  width: 134px;
+  white-space: nowrap;
 }
 
 .stack-item-label {
@@ -964,6 +974,8 @@ button {
   color: #5e6f80;
   text-transform: uppercase;
   font-weight: 600;
+  flex: 0 0 62px;
+  white-space: nowrap;
 }
 
 .stack-item-value {
@@ -972,6 +984,7 @@ button {
   font-weight: 700;
   text-align: right;
   flex: 1;
+  white-space: nowrap;
 }
 
 .range-bar-container {
@@ -1200,11 +1213,14 @@ button {
 
 .avrl-marker-line {
   position: absolute;
-  width: 2px;
-  z-index: 2;
-  opacity: 0.95;
-  box-shadow: 0 0 0 1px rgba(255,255,255,0.18);
+  width: 1px;
+  z-index: 1;
+  opacity: 0.65;
+  background: rgba(126, 143, 159, 0.52) !important;
+  box-shadow: none;
+  pointer-events: none;
 }
+
 
 .avrl-marker-pill {
   position: absolute;
@@ -1528,6 +1544,27 @@ button {
   border-radius: 14px !important;
 }
 
+.wincache-cluster-tooltip-card {
+  min-width: 292px !important;
+}
+
+.wincache-tooltip-cluster-row {
+  display: grid !important;
+  grid-template-columns: 132px 1fr !important;
+  gap: 10px !important;
+  align-items: baseline !important;
+  color: rgba(247, 250, 252, 0.84) !important;
+  font-family: Consolas, Menlo, Monaco, "Courier New", monospace !important;
+  font-size: 12px !important;
+  line-height: 1.45 !important;
+  margin-top: 6px !important;
+}
+
+.wincache-tooltip-cluster-row strong {
+  color: #f7fafc !important;
+  font-weight: 800 !important;
+}
+
 .wincache-tooltip-header {
   color: #f7fafc !important;
   font-size: 18px !important;
@@ -1738,7 +1775,14 @@ button {
 
 .avrl-wincache-label.avrl-wincache-label-header {
   position: static !important;
-  margin-top: 0 !important;
+  margin: 6px 0 8px !important;
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 6px 8px !important;
+  white-space: nowrap !important;
+  width: 100% !important;
+  max-width: 100% !important;
 }
 
 .avrl-wincache-filter-swatch {
@@ -1760,31 +1804,57 @@ button {
 .avrl-wincache-filter-group {
   display: inline-flex !important;
   align-items: center !important;
-  flex-wrap: wrap !important;
-  gap: 8px !important;
+  flex-wrap: nowrap !important;
+  gap: 0 !important;
+  white-space: nowrap !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  border: 1px solid #c9d8e4 !important;
+  border-radius: 999px !important;
+  overflow: hidden !important;
+  background: #eef4f8 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75) !important;
 }
 
 .avrl-wincache-filter-option {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 4px !important;
+  justify-content: center !important;
+  appearance: none !important;
+  border: none !important;
+  border-right: 1px solid #c9d8e4 !important;
+  background: transparent !important;
   color: #37526f !important;
   font-family: 'Consolas', 'Menlo', 'Courier New', monospace !important;
-  font-size: 12px !important;
+  font-size: 11px !important;
   font-weight: 700 !important;
-  line-height: 1 !important;
+  line-height: 1.1 !important;
+  padding: 7px 9px !important;
   cursor: pointer !important;
+  flex: 0 0 auto !important;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease !important;
+}
+
+.avrl-wincache-filter-option:last-of-type {
+  border-right: none !important;
+}
+
+.avrl-wincache-filter-option:hover {
+  background: #dce9f0 !important;
+}
+
+.avrl-wincache-filter-option.is-active {
+  background: #045d69 !important;
+  color: #fff !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18) !important;
 }
 
 .avrl-wincache-filter-count {
   color: #5e6f80 !important;
   font-weight: 600 !important;
-}
-
-.avrl-wincache-filter-option input[type="radio"] {
-  margin: 0 !important;
-  accent-color: #255e2d !important;
-  cursor: pointer !important;
+  font-size: 11px !important;
+  flex: 0 0 auto !important;
+  margin-left: 8px !important;
 }
 
 .avrl-marker-circle {

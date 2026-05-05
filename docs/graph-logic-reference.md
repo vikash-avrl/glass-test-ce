@@ -294,33 +294,32 @@ Current meaning:
 
 ## Filter behavior in the guest graph
 
-The guest graph uses cumulative filtering, not exact-week matching.
+The guest graph uses exact bucket filtering with multi-select controls.
 
 That means:
 
-- selecting `1` shows bucket `1`
-- selecting `2` shows buckets `1..2`
-- selecting `3` shows buckets `1..3`
-- ...
-- selecting `7` shows buckets `1..7`
-- selecting `All` shows all available records
+- selecting `Week 1` shows only bucket `1`
+- selecting `Week 2` shows only bucket `2`
+- selecting `Week 1` and `Week 2` shows buckets `1` and `2`
+- selecting `All` shows all buckets available in the graph controls
 
-This matches the intended user meaning:
+The default guest graph selection is:
 
-- “show historical data going back this many weeks”
+- `Week 1`
+- `Week 2`
+- `Week 3`
+- `Week 4`
 
-not:
-
-- “show only this exact week”
+Users can select or deselect individual week buckets without forcing a cumulative range.
 
 ## Why this matters
 
 This distinction is important because:
 
-- exact-match filtering makes `7` mean only one narrow bucket
-- cumulative filtering makes `7` mean the full historical window back to that week
+- exact bucket filtering makes `Week 7` mean only that calendar-week bucket
+- multi-select lets users compare arbitrary buckets without forcing `Week 1..Week 7`
 
-The current guest graph filter uses the cumulative version.
+The current guest graph filter uses exact multi-select matching.
 
 ## Short summary
 
